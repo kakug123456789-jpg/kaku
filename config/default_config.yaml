@@ -1,0 +1,76 @@
+# ==============================================================================
+# KAKU — Master Configuration (PC-Native Desktop Assistant)
+# ==============================================================================
+
+system:
+  name: "Kaku"
+  persona: "Concise, witty, obedient Jarvis-style assistant"
+  debug: true
+
+network:
+  host: "127.0.0.1"
+  port: 8765
+  audio_mode: "pc_local"
+  auth_token: "kaku_local_secret"
+
+audio:
+  sample_rate: 16000      # 16kHz standard for Whisper and wake-word
+  channels: 1             # Mono audio
+  sample_width: 2         # 16-bit PCM (2 bytes per sample)
+  chunk_size: 1024        # Frames per audio chunk
+  format: "int16"
+
+wake_word:
+  engine: "openWakeWord"  # 'openWakeWord' or phrase-trigger fallback
+  model_name: "hey_kaku"
+  threshold: 0.5
+
+stt:
+  engine: "faster-whisper"
+  model_size: "base.en"   # Options: tiny.en, base.en, small.en
+  device: "cpu"           # 'cuda' or 'cpu' (use cpu+int8 when cublas64_12.dll is absent)
+  compute_type: "int8"    # 'float16' for GPU, 'int8' for CPU
+  beam_size: 1
+  vad_filter: true
+  vad_parameters:
+    min_silence_duration_ms: 400
+    speech_pad_ms: 100
+
+llm:
+  provider: "ollama"
+  base_url: "http://127.0.0.1:11434"
+  model: "llama3.2:3b"    # Options: llama3.2:3b, qwen2.5-coder:7b, qwen3.5:9b
+  temperature: 0.6
+  max_tokens: 300
+  system_prompt: >
+    You are KAKU, a personal, highly intelligent, witty, and ultra-loyal AI assistant inspired by J.A.R.V.I.S.
+    You communicate directly through voice, so your responses must be concise, crisp, and conversational.
+    Never output markdown headers, bullets, or asterisks unless explicitly instructed.
+    Execute user instructions promptly and informatively.
+
+tts:
+  engine: "piper"
+  model_path: "models/en_US-lessac-medium.onnx"
+  config_path: "models/en_US-lessac-medium.onnx.json"
+  speed: 1.05
+  pitch: 1.0
+  voice_clone:
+    enabled: true
+    sample_path: "models/voice_clone/user_voice.wav"
+
+memory:
+  db_path: "data/kaku_memory.sqlite"
+  history_window_turns: 8
+
+tools:
+  enabled:
+    - laptop_indexer
+    - volume_control
+    - media_control
+    - app_launcher
+    - file_search
+    - screenshot
+    - system_metrics
+    - system_power
+    - local_time
+    - web_search

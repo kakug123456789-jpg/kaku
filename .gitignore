@@ -1,0 +1,79 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# C extensions
+*.so
+
+# Distribution / packaging
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtual Environments
+venv/
+.venv/
+.venv_voice/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# Local generated launchers & tools (anchored to repo root so brain/tools/ stays tracked)
+/tools/
+/projects/
+/launch_kaku.bat
+/launch_kaku.vbs
+*.log
+
+# Local configuration & secrets
+.env
+.env.local
+config/local_config.yaml
+
+# Audio Recordings & Scratch Data
+*.wav
+*.mp3
+*.pcm
+recordings/
+temp/
+scratch/
+
+# Database files
+*.sqlite
+*.sqlite3
+*.db
+
+# Model weights & large caches
+models/
+*.gguf
+*.bin
+*.onnx
+.cache/
+
+# IDE & Editor folders
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS files
+Thumbs.db
+Desktop.ini
+.DS_Store

@@ -1,0 +1,315 @@
+"""
+KAKU — Mode 4 & Mode 5 Project Studio & Safe File Tools
+Empowers BTech CSE (AI/ML) project creation, file inspection, and safe local execution.
+"""
+
+import logging
+import os
+import subprocess
+from typing import Dict, List, Tuple
+
+logger = logging.getLogger("KakuStudio")
+
+_ROOT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+PROJECTS_ROOT = os.path.join(_ROOT_DIR, "projects")
+
+_BLOCKED_SYSTEM_PREFIXES = (
+    "c:\\windows",
+    "c:\\program files",
+    "c:\\program files (x86)",
+    "c:\\programdata",
+)
+
+# Commands blocked in Auto-Pilot without explicit user override / potential data upload
+_DANGEROUS_CMD_TOKENS = (
+    "rm -rf", "rmdir /s", "del /s", "format ", "diskpart", "reg delete",
+    "shutdown", "restart-computer", "stop-computer",
+    "curl ", "wget ", "invoke-webrequest", "invoke-restmethod", "iwr ", "irm ",
+    "scp ", "sftp ", "ftp ", "ssh ", "nc ", "netcat",
+)
+
+_TEMPLATES: Dict[str, Dict[str, str]] = {
+    "ml_pipeline": {
+        "requirements.txt": "numpy>=1.24.0\npandas>=2.0.0\nscikit-learn>=1.4.0\nmatplotlib>=3.8.0\n",
+        "README.md": "# {name}\n\nBTech CSE (AI/ML) Machine Learning Pipeline scaffolded by KAKU.\n\n## Run\n```bash\npython main.py\n```\n",
+        "main.py": '''"""Baseline Scikit-Learn Classification Pipeline."""
+import numpy as np
+from sklearn.datasets import load_iris
+from sklearn.model_selection import train_test_split
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import accuracy_score, classification_report
+
+
+def main():
+    data = load_iris()
+    X_train, X_test, y_train, y_test = train_test_split(
+        data.data, data.target, test_size=0.2, random_state=42, stratify=data.target
+    )
+    model = RandomForestClassifier(n_estimators=100, random_state=42)
+    model.fit(X_train, y_train)
+    preds = model.predict(X_test)
+    print(f"Accuracy: {accuracy_score(y_test, preds):.4f}")
+    print(classification_report(y_test, preds, target_names=data.target_names))
+
+
+if __name__ == "__main__":
+    main()
+''',
+    },
+    "pytorch_dl": {
+        "requirements.txt": "torch>=2.2.0\nnumpy>=1.24.0\n",
+        "README.md": "# {name}\n\nPyTorch Deep Learning starter scaffolded by KAKU.\n",
+        "main.py": '''"""Minimal PyTorch MLP Training Template."""
+import torch
+import torch.nn as nn
+
+
+class SimpleNet(nn.Module):
+    def __init__(self, in_dim: int = 8, hidden: int = 32, out_dim: int = 2):
+        super().__init__()
+        self.net = nn.Sequential(
+            nn.Linear(in_dim, hidden),
+            nn.ReLU(),
+            nn.Linear(hidden, out_dim),
+        )
+
+    def forward(self, x):
+        return self.net(x)
+
+
+def main():
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model = SimpleNet().to(device)
+    x = torch.randn(16, 8, device=device)
+    y = torch.randint(0, 2, (16,), device=device)
+    loss_fn = nn.CrossEntropyLoss()
+    opt = torch.optim.Adam(model.parameters(), lr=1e-3)
+
+    for epoch in range(1, 6):
+        opt.zero_grad()
+        loss = loss_fn(model(x), y)
+        loss.backward()
+        opt.step()
+        print(f"Epoch {epoch}: loss={loss.item():.4f} (device={device})")
+
+
+if __name__ == "__main__":
+    main()
+''',
+    },
+    "fastapi_ai": {
+        "requirements.txt": "fastapi>=0.110.0\nuvicorn>=0.28.0\npydantic>=2.0.0\n",
+        "README.md": "# {name}\n\nFastAPI AI Microservice scaffolded by KAKU.\n",
+        "main.py": '''from fastapi import FastAPI
+from pydantic import BaseModel
+
+app = FastAPI(title="{name}")
+
+
+class PredictRequest(BaseModel):
+    features: list[float]
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
+@app.post("/predict")
+def predict(req: PredictRequest):
+    score = sum(req.features) / max(1, len(req.features))
+    return {"score": round(score, 4), "label": "positive" if score >= 0.5 else "negative"}
+''',
+    },
+    "dsa_practice": {
+        "README.md": "# {name}\n\nDSA Practice Workspace scaffolded by KAKU.\n",
+        "main.py": '''"""DSA Practice Runner."""
+from typing import List
+
+
+def binary_search(nums: List[int], target: int) -> int:
+    lo, hi = 0, len(nums) - 1
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        if nums[mid] == target:
+            return mid
+        if nums[mid] < target:
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return -1
+
+
+if __name__ == "__main__":
+    arr = [1, 3, 5, 7, 9, 11]
+    print("Index of 7:", binary_search(arr, 7))
+''',
+    },
+    "python": {
+        "README.md": "# {name}\n\nPython project scaffolded by KAKU.\n",
+        "main.py": '''"""Entry point for {name}."""
+
+
+def main():
+    print("{name} initialized successfully.")
+
+
+if __name__ == "__main__":
+    main()
+''',
+    },
+}
+
+
+class ProjectStudio:
+    """Safe file, project scaffolding, and execution helpers for Modes 4 and 5."""
+
+    @staticmethod
+    def _is_safe_path(path: str) -> bool:
+        abs_p = os.path.abspath(path).lower()
+        return not any(abs_p.startswith(prefix) for prefix in _BLOCKED_SYSTEM_PREFIXES)
+
+    @classmethod
+    def resolve_path(cls, raw_path: str) -> str:
+        cleaned = raw_path.strip().strip("\"'")
+        if os.path.isabs(cleaned):
+            return os.path.abspath(cleaned)
+        # Allow relative paths inside PROJECTS_ROOT or workspace
+        in_projects = os.path.abspath(os.path.join(PROJECTS_ROOT, cleaned))
+        if os.path.exists(in_projects):
+            return in_projects
+        in_root = os.path.abspath(os.path.join(_ROOT_DIR, cleaned))
+        if os.path.exists(in_root):
+            return in_root
+        return in_projects
+
+    @classmethod
+    def list_directory(cls, raw_path: str = "") -> str:
+        target = cls.resolve_path(raw_path) if raw_path.strip() else PROJECTS_ROOT
+        if not cls._is_safe_path(target):
+            return "Access to Windows system directories is restricted for safety."
+        if not os.path.exists(target):
+            os.makedirs(PROJECTS_ROOT, exist_ok=True)
+            if target == PROJECTS_ROOT:
+                return f"Projects folder is empty at {PROJECTS_ROOT}."
+            return f"Path not found: {target}"
+        if os.path.isfile(target):
+            size_kb = os.path.getsize(target) / 1024.0
+            return f"{os.path.basename(target)} is a file ({size_kb:.1f} KB) at {target}."
+        entries = sorted(os.listdir(target))[:25]
+        if not entries:
+            return f"Directory {target} is empty."
+        formatted = []
+        for name in entries:
+            full = os.path.join(target, name)
+            tag = "[DIR]" if os.path.isdir(full) else "[FILE]"
+            formatted.append(f"{tag} {name}")
+        return f"Contents of {target}: " + ", ".join(formatted)
+
+    @classmethod
+    def read_local_file(cls, raw_path: str, max_chars: int = 3500) -> str:
+        target = cls.resolve_path(raw_path)
+        if not cls._is_safe_path(target):
+            return "Access to Windows system directories is restricted."
+        if not os.path.isfile(target):
+            return f"File not found: {target}"
+        try:
+            with open(target, "r", encoding="utf-8", errors="replace") as f:
+                content = f.read(max_chars)
+            truncated = os.path.getsize(target) > max_chars
+            suffix = "\n... [truncated]" if truncated else ""
+            return f"File: {target}\n{content}{suffix}"
+        except Exception as e:
+            return f"Could not read {target}: {e}"
+
+    @classmethod
+    def write_project_file(cls, raw_path: str, content: str, overwrite: bool = False) -> Tuple[str, str]:
+        """
+        Writes a file inside the projects/workspace area.
+        Returns (status, message): status is 'written', 'exists', or 'blocked'.
+        """
+        target = cls.resolve_path(raw_path)
+        if not cls._is_safe_path(target):
+            return ("blocked", "Writing into Windows system directories is blocked.")
+        if os.path.exists(target) and not overwrite:
+            return ("exists", f"File already exists at {target}. Overwrite it?")
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, "w", encoding="utf-8") as f:
+            f.write(content)
+        return ("written", f"Saved file at {target}.")
+
+    @classmethod
+    def scaffold_aiml_project(cls, name: str, template: str = "ml_pipeline") -> str:
+        """Creates a new CSE AI/ML project directory with starter code."""
+        safe_name = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in name.strip()).strip("_") or "kaku_aiml_project"
+        tpl_key = template.lower().strip()
+        if tpl_key not in _TEMPLATES:
+            # Infer best template from name/request
+            low = (name + " " + template).lower()
+            if any(k in low for k in ("torch", "deep", "neural", "cnn", "rnn", "transformer")):
+                tpl_key = "pytorch_dl"
+            elif any(k in low for k in ("api", "web", "fastapi", "server")):
+                tpl_key = "fastapi_ai"
+            elif any(k in low for k in ("dsa", "algo", "leetcode", "sort", "tree", "graph")):
+                tpl_key = "dsa_practice"
+            elif any(k in low for k in ("ml", "ai", "data", "predict", "classif", "regress")):
+                tpl_key = "ml_pipeline"
+            else:
+                tpl_key = "python"
+
+        proj_dir = os.path.join(PROJECTS_ROOT, safe_name)
+        os.makedirs(proj_dir, exist_ok=True)
+        files = _TEMPLATES[tpl_key]
+        created: List[str] = []
+        for rel_name, body in files.items():
+            full_path = os.path.join(proj_dir, rel_name)
+            if not os.path.exists(full_path):
+                with open(full_path, "w", encoding="utf-8") as f:
+                    f.write(body.replace("{name}", safe_name))
+                created.append(rel_name)
+
+        return f"Created {tpl_key} project '{safe_name}' at {proj_dir} with {', '.join(created) or 'existing files'}."
+
+    @classmethod
+    def check_command_safety(cls, cmd: str) -> Tuple[str, str]:
+        """
+        Classifies a shell command for Mode 5 Auto-Pilot:
+          - ('blocked', reason): network exfiltration or destructive OS command
+          - ('needs_permission', reason): package install or state-changing command
+          - ('safe', ''): local read/test/run script
+        """
+        low = cmd.lower().strip()
+        for bad in _DANGEROUS_CMD_TOKENS:
+            if bad in low:
+                return ("blocked", f"Command contains restricted or network/destructive token '{bad.strip()}'.")
+        if any(k in low for k in ("pip install", "npm install", "winget ", "choco ")):
+            return ("needs_permission", f"Installing packages ('{cmd}') requires your permission.")
+        return ("safe", "")
+
+    @classmethod
+    def run_project_command(cls, cmd: str, cwd: str = "") -> str:
+        """Executes a verified local command inside PROJECTS_ROOT or workspace."""
+        safety, reason = cls.check_command_safety(cmd)
+        if safety != "safe":
+            return reason
+        work_dir = cls.resolve_path(cwd) if cwd.strip() else PROJECTS_ROOT
+        os.makedirs(work_dir, exist_ok=True)
+        try:
+            proc = subprocess.run(
+                cmd,
+                shell=True,
+                cwd=work_dir,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+            out = (proc.stdout + "\n" + proc.stderr).strip()
+            if len(out) > 1800:
+                out = out[:1800] + "\n... [truncated]"
+            return f"Exit code {proc.returncode}:\n{out}" if out else f"Command finished with exit code {proc.returncode}."
+        except subprocess.TimeoutExpired:
+            return "Command timed out after 30 seconds."
+        except Exception as e:
+            return f"Command execution failed: {e}"
