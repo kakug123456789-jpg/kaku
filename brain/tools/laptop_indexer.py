@@ -173,6 +173,7 @@ class LaptopIndexer:
                 encoding="utf-8",
                 errors="replace",
                 timeout=8,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             ).strip()
             if not out:
                 return []

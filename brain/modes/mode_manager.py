@@ -1,6 +1,6 @@
 """
-KAKU — 5+1 Operational Mode Manager & Privacy Guard
-Enforces strict per-mode hardware, file, application, and web-permission boundaries.
+KAKU — Operational Mode Manager & Privacy Guard (Modes 1–7)
+Enforces strict per-mode hardware, file access, file modification, study internet, and safety boundaries.
 """
 
 from dataclasses import asdict, dataclass
@@ -21,8 +21,10 @@ class ModeSpec:
     allow_camera: bool
     allow_apps: bool
     allow_files: bool
-    allow_autopilot: bool
-    allow_robotics: bool
+    allow_file_write: bool = False
+    allow_autopilot: bool = False
+    allow_robotics: bool = False
+    allow_internet: bool = False
     require_web_permission: bool = True
     forbid_data_upload: bool = True
 
@@ -44,8 +46,6 @@ MODE_SPECS: Dict[int, ModeSpec] = {
         allow_camera=False,
         allow_apps=False,
         allow_files=False,
-        allow_autopilot=False,
-        allow_robotics=False,
     ),
     2: ModeSpec(
         id=2,
@@ -60,56 +60,52 @@ MODE_SPECS: Dict[int, ModeSpec] = {
         allow_camera=False,
         allow_apps=False,
         allow_files=False,
-        allow_autopilot=False,
-        allow_robotics=False,
     ),
     3: ModeSpec(
         id=3,
         key="app_operator",
-        name="Mode 3: App Operator",
-        short_name="App Control",
-        badge="M3 • APPS",
+        name="Mode 3: App & File Operator",
+        short_name="Apps & Files",
+        badge="M3 • OPERATOR",
         rarity="standard",
-        description="Voice & text chat plus opening and closing applications you specify, volume, and media control.",
+        description="Voice & text chat, opening/closing apps, volume/media, and full read/browse access to local files and folders.",
         allow_mic=True,
         allow_speaker=True,
         allow_camera=False,
         allow_apps=True,
-        allow_files=False,
-        allow_autopilot=False,
-        allow_robotics=False,
+        allow_files=True,
+        allow_file_write=False,
     ),
     4: ModeSpec(
         id=4,
         key="cse_aiml_studio",
-        name="Mode 4: CSE AI/ML Mentor & Project Studio",
-        short_name="AIML & Files",
+        name="Mode 4: CSE AI/ML Mentor & File Studio",
+        short_name="Studio & Edit",
         badge="M4 • STUDIO",
         rarity="standard",
-        description="Full file & project access plus BTech CSE (AI/ML) coding, project scaffolding, and learning mentorship.",
+        description="Full file access PLUS creating, editing, and modifying project files, scaffolding CSE AI/ML apps, and coding mentorship.",
         allow_mic=True,
         allow_speaker=True,
         allow_camera=False,
         allow_apps=True,
         allow_files=True,
-        allow_autopilot=False,
-        allow_robotics=False,
+        allow_file_write=True,
     ),
     5: ModeSpec(
         id=5,
         key="autopilot",
-        name="Mode 5: Auto-Pilot (Minimum Usage)",
+        name="Mode 5: Auto-Pilot Task Executor",
         short_name="Auto-Pilot",
         badge="M5 • AUTOPILOT",
         rarity="minimum_usage",
-        description="Autonomous PC & project execution when you're busy. Still asks permission for important or web actions.",
+        description="Autonomous multi-step task completion across files and PC tools. Only pauses to ask permission and explain why if an action is risky or unacceptable.",
         allow_mic=True,
         allow_speaker=True,
         allow_camera=False,
         allow_apps=True,
         allow_files=True,
+        allow_file_write=True,
         allow_autopilot=True,
-        allow_robotics=False,
     ),
     6: ModeSpec(
         id=6,
@@ -124,8 +120,27 @@ MODE_SPECS: Dict[int, ModeSpec] = {
         allow_camera=True,
         allow_apps=True,
         allow_files=True,
+        allow_file_write=True,
         allow_autopilot=True,
         allow_robotics=True,
+    ),
+    7: ModeSpec(
+        id=7,
+        key="study_mode",
+        name="Mode 7: Study Mode (Internet Tutor)",
+        short_name="Study Mode",
+        badge="M7 • STUDY",
+        rarity="study",
+        description="Focused study companion with live internet research, concept explanations, quizzes, and read access to local notes and code.",
+        allow_mic=True,
+        allow_speaker=True,
+        allow_camera=False,
+        allow_apps=True,
+        allow_files=True,
+        allow_file_write=False,
+        allow_autopilot=False,
+        allow_internet=True,
+        require_web_permission=False,
     ),
 }
 
@@ -147,7 +162,7 @@ class ModeManager:
 
     def set_mode(self, mode_id: int) -> ModeSpec:
         if mode_id not in MODE_SPECS:
-            raise ValueError(f"Invalid mode {mode_id}. Valid modes are 1 through 6.")
+            raise ValueError(f"Invalid mode {mode_id}. Valid modes are 1 through {max(MODE_SPECS)}.")
         self.active_mode_id = mode_id
         if self.memory is not None:
             self.memory.set_preference("active_mode", str(mode_id))
@@ -162,6 +177,12 @@ class ModeManager:
     def can_use_camera(self) -> bool:
         return self.current.allow_camera
 
+    def can_use_internet(self) -> bool:
+        return self.current.allow_internet
+
+    def can_write_files(self) -> bool:
+        return self.current.allow_file_write
+
     def check_capability(self, capability: str) -> Tuple[bool, str]:
         """Checks whether *capability* is permitted under the active mode."""
         m = self.current
@@ -170,9 +191,11 @@ class ModeManager:
             "speaker": (m.allow_speaker, f"Speaker output is disabled in {m.name}. Switch to Mode 2 or higher."),
             "camera": (m.allow_camera, "Camera access is only permitted in Mode 6 (KAKU The Knight)."),
             "apps": (m.allow_apps, f"Opening/closing apps and PC controls are blocked in {m.name}. Switch to Mode 3 or higher."),
-            "files": (m.allow_files, f"File and project access is blocked in {m.name}. Switch to Mode 4 (CSE AI/ML Studio) or Mode 5 (Auto-Pilot)."),
+            "files": (m.allow_files, f"File access is blocked in {m.name}. Switch to Mode 3 (App & File Operator) or higher."),
+            "file_write": (m.allow_file_write, f"Creating or modifying files is blocked in {m.name}. Switch to Mode 4 (CSE AI/ML Studio) or Mode 5 (Auto-Pilot)."),
             "autopilot": (m.allow_autopilot, "Autonomous multi-step PC execution is only enabled in Mode 5 (Auto-Pilot)."),
             "robotics": (m.allow_robotics, "Robotics hardware controls require Mode 6 (KAKU The Knight)."),
+            "internet": (m.allow_internet, f"Direct internet study research is only active in Mode 7 (Study Mode). Ask me to switch to Study Mode, or request a web search."),
         }
         if capability not in mapping:
             return (False, f"Unknown capability '{capability}'.")
@@ -183,7 +206,7 @@ class ModeManager:
             "active_mode": self.current.to_dict(),
             "modes": [MODE_SPECS[i].to_dict() for i in sorted(MODE_SPECS)],
             "privacy_rules": {
-                "require_web_permission": True,
-                "forbid_data_upload": True,
+                "require_web_permission": self.current.require_web_permission,
+                "forbid_data_upload": self.current.forbid_data_upload,
             },
         }

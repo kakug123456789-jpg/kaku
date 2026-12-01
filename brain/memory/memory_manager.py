@@ -98,6 +98,15 @@ class MemoryManager:
             conn.commit()
         logger.info("🔚 Session ended: %s", sid[:8])
 
+    def start_fresh_session(self) -> str:
+        """Ends the current conversation session and starts a clean fresh session."""
+        try:
+            self.end_session(self.current_session_id)
+        except Exception:
+            pass
+        self.current_session_id = self._start_new_session()
+        return self.current_session_id
+
     # ── Message Storage ───────────────────────────────────────────────────
 
     def add_message(self, role: str, content: str, session_id: Optional[str] = None):
@@ -231,15 +240,17 @@ class MemoryManager:
 
     # ── Context Builder for LLM ───────────────────────────────────────────
 
-    def build_context_messages(self, system_prompt: str, limit: int = 8) -> List[Dict[str, str]]:
+    def build_context_messages(
+        self,
+        system_prompt: str,
+        limit: int = 4,
+        include_prior_summaries: bool = False,
+    ) -> List[Dict[str, str]]:
         """
-        Build a full message list ready for LLM injection:
-        1. System prompt enriched with memory context (user name, preferences, session history).
-        2. Recent conversation history from the current session.
-
-        Returns a list of dicts with 'role' and 'content' keys.
+        Build a clean message list ready for LLM injection:
+        1. System prompt enriched with user identity and non-internal preferences.
+        2. Recent conversation history from the current active session only.
         """
-        # Gather memory context fragments
         memory_lines = []
 
         user_name = self.get_user_name()
@@ -247,17 +258,20 @@ class MemoryManager:
             memory_lines.append(f"The user's name is {user_name}. Address them by name when appropriate.")
 
         prefs = self.get_all_preferences()
-        # Exclude user_name since we handle it above
-        other_prefs = {k: v for k, v in prefs.items() if k != "user_name"}
+        # Exclude user_name and internal UI/state keys so they don't confuse conversation topics
+        other_prefs = {
+            k: v for k, v in prefs.items()
+            if k not in ("user_name", "active_mode")
+        }
         if other_prefs:
             pref_str = ", ".join(f"{k}: {v}" for k, v in other_prefs.items())
             memory_lines.append(f"Known user preferences: {pref_str}.")
 
-        # Include prior session summaries for continuity
-        prior_summaries = self.get_recent_session_summaries(limit=2)
-        if prior_summaries:
-            summary_notes = "; ".join(s["summary"] for s in prior_summaries)
-            memory_lines.append(f"Prior conversation context: {summary_notes}")
+        if include_prior_summaries:
+            prior_summaries = self.get_recent_session_summaries(limit=2)
+            if prior_summaries:
+                summary_notes = "; ".join(s["summary"] for s in prior_summaries)
+                memory_lines.append(f"Prior conversation context: {summary_notes}")
 
         # Build the enriched system prompt
         if memory_lines:
@@ -306,5 +320,5 @@ class MemoryManager:
             "total_preferences": total_preferences,
             "db_size_bytes": db_size,
         }
-        logger.info("📊 Memory stats: %s", stats)
+        logger.debug("📊 Memory stats: %s", stats)
         return stats

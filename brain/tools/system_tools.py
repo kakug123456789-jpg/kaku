@@ -5,6 +5,7 @@ running process inspection/closing, screenshots, web search, power state, and me
 """
 
 import ctypes
+import ctypes.wintypes as wt
 import datetime
 import json
 import logging
@@ -19,6 +20,22 @@ from brain.tools.laptop_indexer import LaptopIndexer, LaptopItem
 logger = logging.getLogger("KakuTools")
 
 _ROOT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+_WNDENUMPROC = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+_win_user32 = ctypes.WinDLL("user32")
+_win_user32.EnumWindows.argtypes = [_WNDENUMPROC, wt.LPARAM]
+_win_user32.EnumWindows.restype = wt.BOOL
+_win_user32.IsWindowVisible.argtypes = [wt.HWND]
+_win_user32.IsWindowVisible.restype = wt.BOOL
+_win_user32.GetWindowTextLengthW.argtypes = [wt.HWND]
+_win_user32.GetWindowTextLengthW.restype = wt.INT
+_win_user32.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, wt.INT]
+_win_user32.GetWindowTextW.restype = wt.INT
+_win_user32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
+_win_user32.GetWindowThreadProcessId.restype = wt.DWORD
+_win_user32.PostMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+_win_user32.PostMessageW.restype = wt.BOOL
 
 
 class SystemTools:
@@ -157,12 +174,12 @@ class SystemTools:
           }
         """
         cleaned = query.strip().strip("\"'.,!?")
-        # Direct filesystem path check (Mode 4+ only)
+        # Direct filesystem path check (Mode 3+ file access)
         if os.path.exists(cleaned):
             if not allow_files:
                 return {
                     "status": "blocked_files",
-                    "reply": "Opening local files and folders is blocked in your current mode. Switch to Mode 4 (CSE AI/ML Studio) or Mode 5 (Auto-Pilot).",
+                    "reply": "Opening local files and folders is blocked in your current mode. Switch to Mode 3 (App & File Operator) or higher.",
                     "options": [],
                 }
             item = LaptopItem(name=os.path.basename(cleaned) or cleaned, kind="folder" if os.path.isdir(cleaned) else "file", target=cleaned)
@@ -187,7 +204,7 @@ class SystemTools:
             if not allow_files and chosen.kind in ("file", "folder"):
                 return {
                     "status": "blocked_files",
-                    "reply": f"'{chosen.name}' is a {chosen.kind}, and file/folder access is disabled in this mode. Switch to Mode 4 or Mode 5.",
+                    "reply": f"'{chosen.name}' is a {chosen.kind}, and file/folder access is disabled in this mode. Switch to Mode 3 or higher.",
                     "options": [],
                 }
             if chosen.kind == "web":
@@ -206,7 +223,7 @@ class SystemTools:
                 if not items:
                     return {
                         "status": "blocked_files",
-                        "reply": "That matches files/folders, which require Mode 4 (CSE AI/ML Studio) or Mode 5 (Auto-Pilot).",
+                        "reply": "That matches files/folders, which require Mode 3 or higher.",
                         "options": [],
                     }
             lines = [f"{idx}. {it.name} ({it.kind})" for idx, it in enumerate(items, start=1)]
@@ -242,7 +259,7 @@ class SystemTools:
 
     @staticmethod
     def take_screenshot() -> str:
-        """Captures the laptop screen and saves a PNG screenshot."""
+        """Captures the laptop screen silently and saves a PNG screenshot."""
         out_dir = os.path.join(os.path.expanduser("~"), "Pictures", "Kaku Screenshots")
         if not os.path.isdir(os.path.dirname(out_dir)):
             out_dir = os.path.join(_ROOT_DIR, "temp", "screenshots")
@@ -259,54 +276,94 @@ class SystemTools:
             "$g.Dispose(); $bmp.Dispose()"
         )
         try:
-            subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], check=True, timeout=10)
+            subprocess.run(
+                ["powershell", "-NoProfile", "-Command", ps_cmd],
+                check=True,
+                timeout=10,
+                creationflags=_NO_WINDOW,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
             return f"Screenshot saved to {out_path}."
         except Exception as e:
             return f"Failed to capture screenshot: {e}"
 
     @staticmethod
     def list_running_apps() -> List[Dict[str, str]]:
-        """Returns open desktop applications with visible window titles."""
-        ps_cmd = (
-            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
-            "Get-Process | Where-Object { $_.MainWindowTitle -ne '' } | "
-            "Select-Object ProcessName, Id, MainWindowTitle | ConvertTo-Json -Compress"
-        )
+        """Returns open desktop applications with visible window titles via Win32 EnumWindows (0ms, zero console popup)."""
         try:
-            out = subprocess.check_output(
-                ["powershell", "-NoProfile", "-Command", ps_cmd],
-                stderr=subprocess.DEVNULL,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=6,
-            ).strip()
-            if not out:
-                return []
-            data = json.loads(out)
-            if isinstance(data, dict):
-                data = [data]
-            return [
-                {
-                    "name": d.get("ProcessName", ""),
-                    "pid": str(d.get("Id", "")),
-                    "title": d.get("MainWindowTitle", ""),
-                }
-                for d in data
-            ]
+            import psutil
+            apps: List[Dict[str, str]] = []
+            seen_pids: set = set()
+            proc_cache: Dict[int, str] = {}
+
+            @_WNDENUMPROC
+            def _enum_cb(hwnd, _lparam):
+                if not _win_user32.IsWindowVisible(hwnd):
+                    return True
+                length = _win_user32.GetWindowTextLengthW(hwnd)
+                if length <= 0:
+                    return True
+                buf = ctypes.create_unicode_buffer(length + 1)
+                _win_user32.GetWindowTextW(hwnd, buf, length + 1)
+                title = buf.value.strip()
+                if not title:
+                    return True
+                pid = wt.DWORD(0)
+                _win_user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                pid_val = int(pid.value)
+                if pid_val <= 0 or pid_val in seen_pids:
+                    return True
+                seen_pids.add(pid_val)
+                name = proc_cache.get(pid_val)
+                if name is None:
+                    try:
+                        name = os.path.splitext(psutil.Process(pid_val).name())[0]
+                    except Exception:
+                        name = "app"
+                    proc_cache[pid_val] = name
+                apps.append({"name": name, "pid": str(pid_val), "title": title})
+                return True
+
+            _win_user32.EnumWindows(_enum_cb, 0)
+            return apps
         except Exception:
             return []
 
     @classmethod
     def close_app(cls, process_name: str) -> str:
-        """Closes a running Windows application gracefully by process name."""
+        """Closes a running Windows application gracefully via WM_CLOSE / psutil without spawning terminals."""
         clean = process_name.strip().lower()
-        ps_cmd = (
-            f"Get-Process | Where-Object {{ $_.ProcessName -ieq '{clean}' -or $_.MainWindowTitle -ilike '*{clean}*' }} | "
-            "ForEach-Object { if (-not $_.CloseMainWindow()) { Stop-Process -Id $_.Id -Force } }"
-        )
         try:
-            subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], check=True, timeout=6)
+            import psutil
+            WM_CLOSE = 0x0010
+            matched_pids: set = set()
+
+            for proc in psutil.process_iter(["pid", "name"]):
+                pname = (proc.info.get("name") or "").lower()
+                if os.path.splitext(pname)[0] == clean or pname == clean:
+                    matched_pids.add(proc.info["pid"])
+
+            @_WNDENUMPROC
+            def _enum_close(hwnd, _lparam):
+                if not _win_user32.IsWindowVisible(hwnd):
+                    return True
+                pid = wt.DWORD(0)
+                _win_user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                length = _win_user32.GetWindowTextLengthW(hwnd)
+                title = ""
+                if length > 0:
+                    buf = ctypes.create_unicode_buffer(length + 1)
+                    _win_user32.GetWindowTextW(hwnd, buf, length + 1)
+                    title = buf.value.lower()
+                if int(pid.value) in matched_pids or (clean and clean in title):
+                    matched_pids.add(int(pid.value))
+                    _win_user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+                return True
+
+            _win_user32.EnumWindows(_enum_close, 0)
+            if not matched_pids:
+                return f"No running window found matching {process_name}."
             return f"Closed {process_name}."
         except Exception as e:
             return f"Could not close {process_name}: {e}"
@@ -319,18 +376,18 @@ class SystemTools:
 
     @staticmethod
     def lock_pc() -> str:
-        """Locks the Windows workstation."""
+        """Locks the Windows workstation directly via Win32."""
         try:
-            subprocess.run("rundll32.exe user32.dll,LockWorkStation", shell=True)
+            ctypes.windll.user32.LockWorkStation()
             return "Host workstation locked."
         except Exception as e:
             return f"Failed to lock workstation: {e}"
 
     @staticmethod
     def sleep_pc() -> str:
-        """Puts the Windows laptop to sleep."""
+        """Puts the Windows laptop to sleep cleanly without spawning a console."""
         try:
-            subprocess.run("rundll32.exe powrprof.dll,SetSuspendState 0,1,0", shell=True)
+            ctypes.windll.powrprof.SetSuspendState(0, 1, 0)
             return "Putting the laptop to sleep."
         except Exception as e:
             return f"Failed to sleep workstation: {e}"

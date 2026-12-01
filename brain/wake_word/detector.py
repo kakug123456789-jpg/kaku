@@ -11,6 +11,14 @@ from typing import Optional
 logger = logging.getLogger("KakuWakeWord")
 
 
+_WAKE_TRIGGERS = [
+    "hey kaku,", "hey kaku", "he kaku", "hey kaaku", "ok kaku", "okay kaku",
+    "kaku,", "kaku",
+    "hey caku,", "hey caku", "caku,", "caku", "hey cuckoo", "cuckoo",
+    "hey goku,", "hey goku", "goku,", "goku", "hey coco", "coco",
+]
+
+
 class WakeWordDetector:
     def __init__(self, model_name: str = "hey_kaku", threshold: float = 0.5):
         self.model_name = model_name
@@ -52,23 +60,13 @@ class WakeWordDetector:
         e.g., 'hey kaku what time is it' -> True
         """
         cleaned = text.lower().strip()
-        triggers = [
-            "hey kaku", "kaku", "ok kaku", "okay kaku",
-            "hey caku", "caku", "hey cuckoo", "cuckoo",
-            "hey goku", "goku", "hey coco", "coco",
-        ]
-        return any(cleaned.startswith(t) or t in cleaned for t in triggers)
+        return any(cleaned.startswith(t.rstrip(",")) or t.rstrip(",") in cleaned for t in _WAKE_TRIGGERS)
 
     def strip_wake_phrase(self, text: str) -> str:
         """Strips the trigger word from the transcribed sentence."""
         cleaned = text.strip()
-        triggers = [
-            "hey kaku,", "hey kaku", "kaku,", "kaku", "ok kaku", "okay kaku",
-            "hey caku,", "hey caku", "caku,", "caku", "hey cuckoo", "cuckoo",
-            "hey goku,", "hey goku", "goku,", "goku", "hey coco", "coco",
-        ]
         lower = cleaned.lower()
-        for t in triggers:
+        for t in _WAKE_TRIGGERS:
             if lower.startswith(t):
                 return cleaned[len(t):].lstrip(" ,.:;!?")
         return cleaned

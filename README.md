@@ -25,7 +25,7 @@ flowchart TD
         WS["FastAPI + WebSocket Server (bridge/server.py)"]
         WAKE["Wake-Word Engine ('Hey Kaku')"]
         STT["Faster-Whisper STT (base.en)"]
-        TTS["Voice Cloning (Chatterbox Turbo CUDA) / Piper TTS"]
+        TTS["Piper Neural TTS (en_US-lessac-medium)"]
     end
 
     subgraph COGNITION ["Reasoning, Memory & Laptop Control"]
@@ -57,22 +57,25 @@ kaku/
 │   ├── agent/core.py        # Autonomous reasoning + interactive clarification
 │   ├── llm/client.py        # Ollama client with warmup & model auto-fallback
 │   ├── memory/memory_manager.py # SQLite sessions, preferences, & history search
-│   ├── stt/whisper_engine.py    # Faster-Whisper offline STT
+│   ├── modes/
+│   │   ├── mode_manager.py      # 7 operational modes (Modes 1–6 + Study Mode)
+│   │   └── robotics_suit.py     # Mode 6 KAKU The Knight telemetry standby
+│   ├── stt/whisper_engine.py    # Faster-Whisper offline STT (CUDA base.en)
 │   ├── tts/
-│   │   ├── tts_engine.py        # Piper TTS + VoiceCloneClient dispatcher
-│   │   └── voice_clone_worker.py # Chatterbox Turbo CUDA worker (.venv_voice)
+│   │   └── tts_engine.py        # Piper Neural TTS (en_US-lessac-medium)
 │   ├── tools/
 │   │   ├── laptop_indexer.py    # StartApps, shortcuts, folders, settings & files
+│   │   ├── project_studio.py    # Mode 3 read / Mode 4 create & edit / Mode 5 run guard
+│   │   ├── study_research.py    # Mode 7 Study Mode live internet research engine
 │   │   └── system_tools.py      # App opener, volume, media, screenshot, power
 │   └── wake_word/detector.py    # Wake-word detection & prefix stripping
-├── bridge/server.py         # FastAPI server, VAD pipeline, & Voice Clone API
+├── bridge/server.py         # FastAPI server & WebSocket VAD pipeline
 ├── config/default_config.yaml # Master PC configuration
 ├── laptop/audio_node.py     # Echo-suppressed laptop mic & speaker daemon
 ├── scripts/
-│   ├── check_env.py         # Host & voice cloning environment diagnostics
+│   ├── check_env.py         # Host & speech environment diagnostics
 │   ├── create_desktop_icon.py # Generates Desktop KAKU.lnk + launchers
 │   ├── download_models.py   # Offline Whisper & Piper model downloader
-│   ├── record_voice_sample.py # 8-second personal voice recorder
 │   └── verify_kaku.py       # End-to-end integration verification suite
 ├── web/                     # Mission Control Web Dashboard
 ├── launch_kaku.bat          # One-click PC launcher
@@ -83,7 +86,7 @@ kaku/
 └── README.md
 ```
 
-> 📋 **Development Log:** See [PROGRESS.md](file:///d:/0_last_Sems/kaku/PROGRESS.md).
+> 📋 **Development Log:** See [PROGRESS.md](PROGRESS.md).
 
 ---
 
@@ -92,12 +95,7 @@ kaku/
 ### 1. Double-Click the Desktop Icon
 Click **KAKU** on your Desktop (`launch_kaku.vbs`). It automatically ensures Ollama, the Bridge Server (`http://127.0.0.1:8765/`), and the Laptop Audio Node are running, then opens Mission Control as a desktop app window.
 
-### 2. Clone Your Voice
-In the **Voice Identity** panel on Mission Control:
-1. Click **🎙️ Record My Voice (8s)** (or **📁 Upload Clip**).
-2. Read the prompt aloud — Kaku saves `models/voice_clone/user_voice.wav` and switches to your cloned voice via Chatterbox Turbo on CUDA.
-
-### 3. CLI / Diagnostics
+### 2. CLI / Diagnostics
 - **Start Bridge Server**: `python main.py --mode server`
 - **Start Laptop Voice Node**: `python main.py --mode laptop`
 - **Interactive Terminal Chat**: `python main.py --mode cli`

@@ -39,10 +39,10 @@
                 </div>
             </div>
 
-            <!-- 5+1 Operational Modes -->
+            <!-- Operational Modes (7) -->
             <div class="sidebar-section">
                 <div class="section-heading-row">
-                    <h3 class="section-title">Operational Modes (5+1)</h3>
+                    <h3 class="section-title">Operational Modes</h3>
                 </div>
                 <nav class="mode-list" id="mode-chips">
                     <button type="button" class="mode-btn" data-mode="1">
@@ -56,28 +56,28 @@
                         <span class="mode-tag">M2</span>
                         <span class="mode-meta">
                             <strong>Voice Conversation</strong>
-                            <small>Speak & listen • No apps/files</small>
+                            <small>Speak &amp; listen • No apps/files</small>
                         </span>
                     </button>
                     <button type="button" class="mode-btn" data-mode="3">
                         <span class="mode-tag">M3</span>
                         <span class="mode-meta">
-                            <strong>App Operator</strong>
-                            <small>Open & close apps + media</small>
+                            <strong>App &amp; File Operator</strong>
+                            <small>Apps, media &amp; read/open files</small>
                         </span>
                     </button>
                     <button type="button" class="mode-btn" data-mode="4">
                         <span class="mode-tag">M4</span>
                         <span class="mode-meta">
                             <strong>CSE AI/ML Studio</strong>
-                            <small>Files, projects & learning</small>
+                            <small>Create, edit files &amp; projects</small>
                         </span>
                     </button>
                     <button type="button" class="mode-btn mode-warn" data-mode="5">
                         <span class="mode-tag">M5</span>
                         <span class="mode-meta">
-                            <strong>Auto-Pilot (Min. Usage)</strong>
-                            <small>Autonomous PC & projects</small>
+                            <strong>Auto-Pilot Executor</strong>
+                            <small>Complete tasks + safety guard</small>
                         </span>
                     </button>
                     <button type="button" class="mode-btn mode-rare" data-mode="6">
@@ -85,6 +85,13 @@
                         <span class="mode-meta">
                             <strong>KAKU The Knight</strong>
                             <small>Extremely rare • Robotics HUD</small>
+                        </span>
+                    </button>
+                    <button type="button" class="mode-btn mode-study" data-mode="7">
+                        <span class="mode-tag">M7</span>
+                        <span class="mode-meta">
+                            <strong>Study Mode</strong>
+                            <small>Live internet &amp; study tutor</small>
                         </span>
                     </button>
                 </nav>
@@ -159,42 +166,23 @@
                 </div>
             </section>
 
-            <!-- Modes 2-6: Voice Sensory & Personal Voice Cloning -->
+            <!-- Modes 2-6: Voice Sensory Stream & VAD -->
             <section class="glass-card mode-panel" id="panel-voice" style="display: none;">
-                <div class="panel-split">
-                    <div class="visualizer-col">
-                        <div class="card-header" style="margin-bottom: 10px;">
-                            <div class="card-title-group">
-                                <span class="icon">🎙️</span>
-                                <h2>Voice Stream & VAD</h2>
-                            </div>
-                            <span class="badge" id="vad-status">VAD Idle</span>
+                <div class="visualizer-col">
+                    <div class="card-header" style="margin-bottom: 10px;">
+                        <div class="card-title-group">
+                            <span class="icon">🎙️</span>
+                            <h2>Voice Stream & VAD</h2>
                         </div>
-                        <div class="visualizer-wrapper" style="margin-bottom: 0;">
-                            <canvas id="waveform-canvas" width="480" height="90"></canvas>
-                            <div class="stream-stats">
-                                <div class="stat-item"><span class="stat-label">Sample Rate</span><span class="stat-val">16.0 kHz</span></div>
-                                <div class="stat-item"><span class="stat-label">Latency</span><span class="stat-val" id="stream-latency">&lt;64 ms</span></div>
-                                <div class="stat-item"><span class="stat-label">RMS Energy</span><span class="stat-val" id="stream-rms">0.0</span></div>
-                            </div>
-                        </div>
+                        <span class="badge" id="vad-status">VAD Idle</span>
                     </div>
-
-                    <div class="voice-col">
-                        <div class="voice-clone-header">
-                            <h3 class="section-title" style="margin-bottom:0">Personal Voice Identity</h3>
-                            <span class="badge" id="voice-mode-badge">Piper Default</span>
+                    <div class="visualizer-wrapper" style="margin-bottom: 0;">
+                        <canvas id="waveform-canvas" width="480" height="90"></canvas>
+                        <div class="stream-stats">
+                            <div class="stat-item"><span class="stat-label">Sample Rate</span><span class="stat-val">16.0 kHz</span></div>
+                            <div class="stat-item"><span class="stat-label">Latency</span><span class="stat-val" id="stream-latency">&lt;64 ms</span></div>
+                            <div class="stat-item"><span class="stat-label">RMS Energy</span><span class="stat-val" id="stream-rms">0.0</span></div>
                         </div>
-                        <p class="voice-hint" id="voice-hint">
-                            Record 8 seconds or upload a clean clip so Kaku speaks in your voice.
-                        </p>
-                        <div class="action-chips">
-                            <button type="button" class="chip-btn" id="btn-record-voice">🎙️ Record My Voice (8s)</button>
-                            <button type="button" class="chip-btn" id="btn-upload-voice">📁 Upload Clip</button>
-                            <button type="button" class="chip-btn" id="btn-toggle-voice">🔄 Switch Voice</button>
-                            <button type="button" class="chip-btn" id="btn-test-voice">🔊 Test Voice</button>
-                        </div>
-                        <input type="file" id="voice-file-input" accept="audio/*" style="display:none" />
                     </div>
                 </div>
             </section>
@@ -223,18 +211,40 @@
                 <div class="running-apps-strip" id="running-apps-list"></div>
             </section>
 
-            <!-- Modes 4-5: CSE AI/ML Project Studio & File Explorer -->
+            <!-- Mode 7: Study Mode (Live Internet Research & Tutor) -->
+            <section class="glass-card mode-panel study-panel" id="panel-study" style="display: none;">
+                <div class="card-header" style="margin-bottom: 12px;">
+                    <div class="card-title-group">
+                        <span class="icon">📚</span>
+                        <h2>Study Mode — Live Internet &amp; Tutor</h2>
+                        <span class="badge study-badge">ONLINE • ACADEMIC</span>
+                    </div>
+                </div>
+                <div class="inline-action-bar">
+                    <input type="text" id="study-topic-input" placeholder="Enter a topic, concept, algorithm, or exam question to research online..." />
+                    <button type="button" class="btn-primary" id="btn-study-search">Search &amp; Teach</button>
+                </div>
+                <div class="action-chips" style="margin-top: 12px;">
+                    <button type="button" class="chip-btn study-mode-chip" data-prefix="Explain clearly with intuition, example, and key formula: ">📘 Concept Deep Dive</button>
+                    <button type="button" class="chip-btn study-mode-chip" data-prefix="Give me a 5-question active-recall quiz with answers at the end on: ">🎯 5-Q Active Recall Quiz</button>
+                    <button type="button" class="chip-btn study-mode-chip" data-prefix="Create concise exam revision notes and cheat-sheet for: ">📝 Exam Cheat Sheet</button>
+                    <button type="button" class="chip-btn study-mode-chip" data-prefix="Walk through Python code and time/space complexity for: ">💻 Code &amp; Complexity</button>
+                </div>
+                <div class="study-sources-box" id="study-sources-list" style="display: none;"></div>
+            </section>
+
+            <!-- Modes 3-7: Workspace Files & CSE AI/ML Project Studio (Read in M3/M7, Create & Edit in M4-M6) -->
             <section class="glass-card mode-panel" id="panel-studio" style="display: none;">
                 <div class="card-header" style="margin-bottom: 12px;">
                     <div class="card-title-group">
                         <span class="icon">🧠</span>
-                        <h2>CSE AI/ML Mentor & Project Studio</h2>
+                        <h2 id="studio-panel-title">CSE AI/ML Mentor &amp; Project Studio</h2>
                     </div>
                     <button type="button" class="btn-ghost" id="btn-refresh-files">Refresh Projects</button>
                 </div>
 
                 <div class="studio-grid">
-                    <div class="studio-col">
+                    <div class="studio-col" id="studio-write-col">
                         <h3 class="section-title">Scaffold New Project</h3>
                         <div class="studio-form">
                             <input type="text" id="proj-name-input" placeholder="Project name (e.g. house_price_ml)" />
@@ -319,7 +329,7 @@
                             <span class="time-tag">System Ready</span>
                         </div>
                         <div class="msg-content">
-                            Standing by. Choose any of the 5+1 operational modes in the left sidebar to unlock voice, app control, CSE AI/ML project studio, or Auto-Pilot.
+                            Standing by. Choose any of the 7 operational modes in the left sidebar to unlock voice, apps &amp; files, file editing studio, Auto-Pilot, or Study Mode (internet tutor).
                         </div>
                     </div>
                 </div>

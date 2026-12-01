@@ -44,7 +44,7 @@ logger = logging.getLogger("KakuPCAudio")
 
 SAMPLE_RATE = 16000
 CHANNELS = 1
-BLOCK_SIZE = 1024  # ~64ms chunks
+BLOCK_SIZE = 512   # ~32ms chunks for low-latency real-time streaming
 _LOCK_PORT = 18766
 
 
@@ -54,6 +54,7 @@ class LaptopAudioNode:
         self.running = False
         self.playback_queue: asyncio.Queue = asyncio.Queue()
         self._mute_mic_until: float = 0.0
+        self._playback_end_ts: float = 0.0
         self.allow_mic: bool = True
         self.allow_speaker: bool = True
 
@@ -112,25 +113,48 @@ class LaptopAudioNode:
                         pass
                 elif isinstance(message, bytes) and len(message) >= 2 and self.allow_speaker:
                     audio_array = np.frombuffer(message, dtype=np.int16).reshape(-1, CHANNELS)
+                    dur_s = len(audio_array) / float(SAMPLE_RATE)
+                    self._playback_end_ts = max(self._playback_end_ts, time.time()) + dur_s
+                    self._mute_mic_until = self._playback_end_ts + 0.35
                     await self.playback_queue.put(audio_array)
             except websockets.ConnectionClosed:
                 logger.warning("⚠️ Connection closed by Kaku Bridge Server.")
                 break
 
     async def speaker_player(self):
-        """Plays TTS audio chunks sequentially while suppressing mic echo."""
-        while self.running:
-            audio_array = await self.playback_queue.get()
-            if not self.allow_speaker:
-                continue
-            duration_s = len(audio_array) / float(SAMPLE_RATE)
-            self._mute_mic_until = time.time() + duration_s + 0.40
-            try:
-                await asyncio.to_thread(self._play_blocking, audio_array)
-            except Exception as e:
-                logger.warning("⚠️ Playback error: %s", e)
-            finally:
-                self._mute_mic_until = max(self._mute_mic_until, time.time() + 0.35)
+        """Plays streamed TTS audio chunks sequentially via a persistent OutputStream with short echo tail."""
+        out_stream = None
+        try:
+            out_stream = sd.OutputStream(samplerate=SAMPLE_RATE, channels=CHANNELS, dtype="int16")
+            out_stream.start()
+        except Exception as e:
+            logger.debug("Persistent OutputStream unavailable (%s), falling back to sd.play.", e)
+            out_stream = None
+
+        try:
+            while self.running:
+                audio_array = await self.playback_queue.get()
+                if not self.allow_speaker:
+                    continue
+                duration_s = len(audio_array) / float(SAMPLE_RATE)
+                self._mute_mic_until = max(self._mute_mic_until, time.time() + duration_s + 0.35)
+                try:
+                    if out_stream is not None:
+                        await asyncio.to_thread(out_stream.write, audio_array)
+                    else:
+                        await asyncio.to_thread(self._play_blocking, audio_array)
+                except Exception as e:
+                    logger.warning("⚠️ Playback error: %s", e)
+                finally:
+                    if self.playback_queue.empty():
+                        self._mute_mic_until = max(self._mute_mic_until, time.time() + 0.35)
+        finally:
+            if out_stream is not None:
+                try:
+                    out_stream.stop()
+                    out_stream.close()
+                except Exception:
+                    pass
 
     @staticmethod
     def _play_blocking(audio_array: np.ndarray):

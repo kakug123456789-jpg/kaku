@@ -110,18 +110,14 @@ def check_ollama():
         print("     After install, run: ollama pull llama3.2:3b")
 
 def check_voice_and_desktop():
-    print_header("5. VOICE CLONING, MODELS & PC LAUNCHER")
+    print_header("5. SPEECH MODELS & PC LAUNCHER")
     root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     piper_model = os.path.join(root_dir, "models", "en_US-lessac-medium.onnx")
     whisper_dir = os.path.join(root_dir, "models", "whisper", "models--Systran--faster-whisper-base.en")
-    voice_venv = os.path.join(root_dir, ".venv_voice", "Scripts", "python.exe")
-    voice_sample = os.path.join(root_dir, "models", "voice_clone", "user_voice.wav")
     launcher = os.path.join(root_dir, "launch_kaku.vbs")
 
     print(f"• Piper TTS Model:     {'✅ Ready' if os.path.isfile(piper_model) else '❌ Missing (run scripts/download_models.py)'}")
     print(f"• Whisper STT Cache:   {'✅ Ready' if os.path.isdir(whisper_dir) else '⚠️ Not pre-cached (run scripts/download_models.py)'}")
-    print(f"• Voice Clone Engine:  {'✅ Installed (.venv_voice)' if os.path.isfile(voice_venv) else '⚠️ Not installed'}")
-    print(f"• Personal Voice Clip: {'✅ Recorded (user_voice.wav)' if os.path.isfile(voice_sample) else 'ℹ️ Not recorded yet (use Dashboard)'}")
     print(f"• Desktop Launcher:    {'✅ Ready (launch_kaku.vbs)' if os.path.isfile(launcher) else '⚠️ Run scripts/create_desktop_icon.py'}")
 
 

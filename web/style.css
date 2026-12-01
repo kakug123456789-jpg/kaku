@@ -1241,3 +1241,48 @@ body {
 .modal-actions .btn-primary {
     padding: 9px 18px;
 }
+
+/* ==============================================================================
+   Study Mode Panel & Citations (Mode 7)
+   ============================================================================== */
+
+.mode-btn.mode-study .mode-tag {
+    background: rgba(16, 185, 129, 0.16);
+    color: var(--status-green);
+    border-color: rgba(16, 185, 129, 0.35);
+}
+
+.study-badge {
+    color: var(--status-green);
+    border-color: rgba(16, 185, 129, 0.4);
+    background: rgba(16, 185, 129, 0.1);
+}
+
+.study-sources-box, .msg-sources {
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+}
+
+.source-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.75rem;
+    padding: 4px 10px;
+    border-radius: 14px;
+    background: rgba(0, 210, 255, 0.08);
+    border: 1px solid var(--border-glass);
+    color: var(--accent-cyan);
+    text-decoration: none;
+    transition: all 0.15s ease;
+}
+
+.source-chip:hover {
+    background: rgba(0, 210, 255, 0.18);
+    border-color: var(--border-glass-bright);
+}

@@ -230,13 +230,33 @@ class ProjectStudio:
         """
         target = cls.resolve_path(raw_path)
         if not cls._is_safe_path(target):
-            return ("blocked", "Writing into Windows system directories is blocked.")
+            return ("blocked", "Writing into Windows system directories can damage the OS and is not allowed.")
         if os.path.exists(target) and not overwrite:
-            return ("exists", f"File already exists at {target}. Overwrite it?")
+            return ("exists", f"A file already exists at {target}, so modifying it could overwrite existing work. May I overwrite it?")
         os.makedirs(os.path.dirname(target), exist_ok=True)
         with open(target, "w", encoding="utf-8") as f:
             f.write(content)
         return ("written", f"Saved file at {target}.")
+
+    @classmethod
+    def edit_project_file(cls, raw_path: str, old_text: str, new_text: str) -> Tuple[str, str]:
+        """
+        Applies a targeted text replacement to an existing project/workspace file.
+        Returns (status, message): status is 'edited', 'not_found', 'no_match', or 'blocked'.
+        """
+        target = cls.resolve_path(raw_path)
+        if not cls._is_safe_path(target):
+            return ("blocked", "Modifying files inside Windows system directories is not allowed for safety.")
+        if not os.path.isfile(target):
+            return ("not_found", f"File not found: {target}")
+        with open(target, "r", encoding="utf-8", errors="replace") as f:
+            original = f.read()
+        if old_text not in original:
+            return ("no_match", f"Could not find the target snippet inside {os.path.basename(target)}.")
+        updated = original.replace(old_text, new_text, 1)
+        with open(target, "w", encoding="utf-8") as f:
+            f.write(updated)
+        return ("edited", f"Updated {target} successfully.")
 
     @classmethod
     def scaffold_aiml_project(cls, name: str, template: str = "ml_pipeline") -> str:
@@ -279,11 +299,29 @@ class ProjectStudio:
           - ('safe', ''): local read/test/run script
         """
         low = cmd.lower().strip()
+        exfil_tokens = ("curl ", "wget ", "invoke-webrequest", "invoke-restmethod", "iwr ", "irm ", "scp ", "sftp ", "ftp ", "ssh ", "nc ", "netcat")
+        for bad in exfil_tokens:
+            if bad in low:
+                return (
+                    "blocked",
+                    f"I paused this command because '{bad.strip()}' can transmit local data externally or open unapproved network connections.",
+                )
         for bad in _DANGEROUS_CMD_TOKENS:
             if bad in low:
-                return ("blocked", f"Command contains restricted or network/destructive token '{bad.strip()}'.")
+                return (
+                    "blocked",
+                    f"I cannot automatically run '{cmd}' because '{bad.strip()}' can cause irreversible file deletion, disk damage, or system disruption.",
+                )
+        if any(k in low for k in ("remove-item", "del ", "erase ", "rmdir ", "rd ", "ren ", "move-item")):
+            return (
+                "needs_permission",
+                f"I paused before running '{cmd}' because it deletes or moves files on your disk. Please grant permission if you want me to proceed.",
+            )
         if any(k in low for k in ("pip install", "npm install", "winget ", "choco ")):
-            return ("needs_permission", f"Installing packages ('{cmd}') requires your permission.")
+            return (
+                "needs_permission",
+                f"I paused before running '{cmd}' because installing packages changes your system environment. Please grant permission to proceed.",
+            )
         return ("safe", "")
 
     @classmethod
@@ -303,13 +341,14 @@ class ProjectStudio:
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=30,
+                timeout=45,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             out = (proc.stdout + "\n" + proc.stderr).strip()
             if len(out) > 1800:
                 out = out[:1800] + "\n... [truncated]"
             return f"Exit code {proc.returncode}:\n{out}" if out else f"Command finished with exit code {proc.returncode}."
         except subprocess.TimeoutExpired:
-            return "Command timed out after 30 seconds."
+            return "Command timed out after 45 seconds."
         except Exception as e:
             return f"Command execution failed: {e}"

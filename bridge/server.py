@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from typing import Set, Optional
 
 import numpy as np
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request
+from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -60,12 +60,11 @@ app.add_middleware(
 _server_start_time: float = time.time()
 _total_turns_processed: int = 0
 _response_latencies_ms: deque[float] = deque(maxlen=50)
-_recording_voice_sample: bool = False
 
 # ---------------------------------------------------------------------------
 # Rate limiter — simple in-memory sliding-window per IP
 # ---------------------------------------------------------------------------
-_RATE_LIMIT_MAX_REQUESTS = 10      # max requests per window
+_RATE_LIMIT_MAX_REQUESTS = 40      # max requests per window
 _RATE_LIMIT_WINDOW_SECONDS = 60    # window size in seconds
 _rate_limit_store: dict[str, list[float]] = defaultdict(list)
 
@@ -170,17 +169,21 @@ async def _agent_retry_loop():
 
 
 # ---------------------------------------------------------------------------
-# Speech Turn Handler
+# Speech Turn Handler (Single-Flight + Echo Gate)
 # ---------------------------------------------------------------------------
 
+_turn_in_progress: bool = False
+_ignore_audio_until: float = 0.0
+
+
 async def handle_speech_turn(audio_bytes: bytes):
-    """Processes an accumulated turn of speech through STT, Agent reasoning, and TTS."""
-    global _total_turns_processed
-    if not agent:
+    """Processes an accumulated speech turn with streaming LLM -> sentence TTS pipelining."""
+    global _total_turns_processed, _turn_in_progress, _ignore_audio_until
+    if not agent or _turn_in_progress:
         return
+    _turn_in_progress = True
     turn_start = time.time()
     try:
-        # Step 1: STT Transcription (safe — returns "" on failure or Mode 1 lockdown)
         if not agent.mode_manager.can_use_mic():
             return
         user_text = await asyncio.to_thread(agent.transcribe_safe, audio_bytes)
@@ -188,29 +191,45 @@ async def handle_speech_turn(audio_bytes: bytes):
             logger.info("Audio segment analyzed; no distinct speech transcribed.")
             return
 
-        logger.info("🎙️ Transcribed user speech: '%s'", user_text)
+        stt_ms = (time.time() - turn_start) * 1000.0
+        logger.info("🎙️ Transcribed (%.0fms): '%s'", stt_ms, user_text)
         await manager.broadcast_event({"event": "transcription", "text": user_text})
 
-        # Step 2: Agent Cognition & Tool Dispatch
         prev_mode = agent.mode_manager.active_mode_id
-        reply_text = await agent.handle_user_input(user_text)
-        options = list(getattr(agent, "last_options", []) or [])
+        reply_text = ""
+        options = []
+        sources = []
+        first_audio_sent = False
+        can_speak = agent.mode_manager.can_use_speaker()
+
+        async for item in agent.stream_user_input(user_text):
+            if item.get("type") == "chunk":
+                chunk_txt = item.get("text", "").strip()
+                if chunk_txt and can_speak:
+                    tts_pcm = await asyncio.to_thread(agent.synthesize_safe, chunk_txt)
+                    if tts_pcm:
+                        dur_s = len(tts_pcm) / 32000.0
+                        _ignore_audio_until = max(_ignore_audio_until, time.time()) + dur_s + 0.25
+                        if not first_audio_sent:
+                            first_audio_sent = True
+                            logger.info("⚡ First TTS audio streamed in %.0f ms (%d bytes).", (time.time() - turn_start) * 1000.0, len(tts_pcm))
+                        await manager.send_audio_to_clients(tts_pcm)
+            elif item.get("type") == "done":
+                reply_text = item.get("text", "")
+                options = list(item.get("options") or [])
+                sources = list(item.get("sources") or [])
+
+        if agent.mode_manager.active_mode_id != prev_mode:
+            await _notify_mode_changed()
+
         logger.info("🤖 Agent response: '%s'", reply_text)
         await manager.broadcast_event({
             "event": "response",
             "text": reply_text,
             "options": options,
+            "sources": sources,
             "source": "voice",
         })
-        if agent.mode_manager.active_mode_id != prev_mode:
-            await _notify_mode_changed()
-
-        # Step 3: Speech Synthesis (TTS) & Audio Output Streaming (blocked in Mode 1)
-        if agent.mode_manager.can_use_speaker():
-            tts_pcm = await asyncio.to_thread(agent.synthesize_safe, reply_text)
-            if tts_pcm:
-                logger.info("🔊 Streaming %d bytes synthesized audio to PC audio node...", len(tts_pcm))
-                await manager.send_audio_to_clients(tts_pcm)
 
         elapsed_ms = (time.time() - turn_start) * 1000.0
         _response_latencies_ms.append(elapsed_ms)
@@ -218,40 +237,51 @@ async def handle_speech_turn(audio_bytes: bytes):
         logger.info("⚡ Speech turn completed in %.0f ms", elapsed_ms)
     except Exception as e:
         logger.error("Error processing speech turn: %s", e)
+    finally:
+        # Flush any buffered echo frames captured while thinking/speaking
+        while not manager.audio_in_queue.empty():
+            try:
+                manager.audio_in_queue.get_nowait()
+            except Exception:
+                break
+        _turn_in_progress = False
 
 
 # ---------------------------------------------------------------------------
-# Audio Pipeline Worker — adaptive VAD, buffer cap, timeout, error recovery
+# Audio Pipeline Worker — low-latency adaptive VAD, buffer cap, timeout
 # ---------------------------------------------------------------------------
 
 _MAX_BUFFER_SIZE = 5 * 1024 * 1024    # 5 MB maximum buffer to prevent memory blowup
 _MAX_SPEECH_DURATION_S = 30.0          # Force-process if speech accumulates for >30s
-_BASE_SPEECH_THRESHOLD = 500.0         # Baseline RMS threshold for 16-bit PCM voice detection
-_MAX_ADAPTIVE_THRESHOLD = 2500.0       # Upper clamp so loud rooms don't deafen VAD
+_BASE_SPEECH_THRESHOLD = 460.0         # Baseline RMS threshold for 16-bit PCM voice detection
+_MAX_ADAPTIVE_THRESHOLD = 2200.0       # Upper clamp so loud rooms don't deafen VAD
 
 
 async def audio_pipeline_worker():
     """
-    Continuous background loop that drains incoming PCM chunks from the tablet,
-    applies adaptive Voice Activity Detection (RMS threshold + silence detection),
-    and initiates conversational speech turns.
+    Continuous low-latency loop that drains incoming 16kHz PCM chunks,
+    applies adaptive Voice Activity Detection, and dispatches speech turns fast.
     """
-    logger.info("⚡ Audio pipeline processing worker initiated.")
+    logger.info("⚡ Audio pipeline processing worker initiated (low-latency mode).")
     speech_buffer = bytearray()
-    silence_chunks = 0
+    silence_bytes = 0
     is_speaking = False
     speech_start_time: Optional[float] = None
-    ambient_rms_window: deque[float] = deque(maxlen=50)
+    ambient_rms_window: deque[float] = deque(maxlen=40)
 
-    MAX_SILENCE_CHUNKS = 8       # ~512ms silence before concluding speech turn
-    MIN_SPEECH_BYTES = 16000     # ~0.5s minimum valid audio (16kHz 16-bit mono)
+    MAX_SILENCE_BYTES = 6400     # ~200ms silence at 16kHz 16-bit mono for snappy English turn-taking
+    MIN_SPEECH_BYTES = 9600      # ~300ms minimum valid audio
 
     while True:
         try:
             chunk = await manager.audio_in_queue.get()
-            if _recording_voice_sample or (agent and not agent.mode_manager.can_use_mic()):
+            if (
+                _turn_in_progress
+                or time.time() < _ignore_audio_until
+                or (agent and not agent.mode_manager.can_use_mic())
+            ):
                 speech_buffer.clear()
-                silence_chunks = 0
+                silence_bytes = 0
                 is_speaking = False
                 speech_start_time = None
                 continue
@@ -263,10 +293,9 @@ async def audio_pipeline_worker():
                 continue
             rms = float(np.sqrt(np.mean(samples.astype(np.float32) ** 2)))
 
-            # Adaptive speech threshold based on rolling ambient noise floor
             if ambient_rms_window:
                 ambient_avg = sum(ambient_rms_window) / len(ambient_rms_window)
-                speech_threshold = min(_MAX_ADAPTIVE_THRESHOLD, max(_BASE_SPEECH_THRESHOLD, ambient_avg * 2.2))
+                speech_threshold = min(_MAX_ADAPTIVE_THRESHOLD, max(_BASE_SPEECH_THRESHOLD, ambient_avg * 2.1))
             else:
                 speech_threshold = _BASE_SPEECH_THRESHOLD
 
@@ -277,39 +306,36 @@ async def audio_pipeline_worker():
                     logger.info("🎙️ Speech detected (RMS: %.1f > %.1f). Accumulating...", rms, speech_threshold)
                     await manager.broadcast_event({"event": "speech_start", "rms": rms})
                 speech_buffer.extend(chunk)
-                silence_chunks = 0
+                silence_bytes = 0
             elif is_speaking:
                 speech_buffer.extend(chunk)
-                silence_chunks += 1
+                silence_bytes += len(chunk)
             else:
                 ambient_rms_window.append(rms)
 
-            # --- Guard: Maximum buffer size cap (5 MB) ---
             if is_speaking and len(speech_buffer) > _MAX_BUFFER_SIZE:
                 logger.warning("⚠️ Speech buffer exceeded %d MB cap. Force-processing.", _MAX_BUFFER_SIZE // (1024 * 1024))
                 await manager.broadcast_event({"event": "speech_end", "bytes": len(speech_buffer), "reason": "buffer_cap"})
                 if len(speech_buffer) >= MIN_SPEECH_BYTES and agent:
                     asyncio.create_task(handle_speech_turn(bytes(speech_buffer)))
                 speech_buffer.clear()
-                silence_chunks = 0
+                silence_bytes = 0
                 is_speaking = False
                 speech_start_time = None
                 continue
 
-            # --- Guard: Maximum speech duration timeout (30s) ---
             if is_speaking and speech_start_time and (time.time() - speech_start_time) > _MAX_SPEECH_DURATION_S:
                 logger.warning("⏱️ Speech accumulating for >%ds without silence break. Force-processing.", int(_MAX_SPEECH_DURATION_S))
                 await manager.broadcast_event({"event": "speech_end", "bytes": len(speech_buffer), "reason": "timeout"})
                 if len(speech_buffer) >= MIN_SPEECH_BYTES and agent:
                     asyncio.create_task(handle_speech_turn(bytes(speech_buffer)))
                 speech_buffer.clear()
-                silence_chunks = 0
+                silence_bytes = 0
                 is_speaking = False
                 speech_start_time = None
                 continue
 
-            # --- Normal end-of-speech detection ---
-            if is_speaking and silence_chunks >= MAX_SILENCE_CHUNKS:
+            if is_speaking and silence_bytes >= MAX_SILENCE_BYTES:
                 logger.info("🛑 End of speech turn detected (%d bytes). Dispatching...", len(speech_buffer))
                 await manager.broadcast_event({"event": "speech_end", "bytes": len(speech_buffer)})
 
@@ -317,7 +343,7 @@ async def audio_pipeline_worker():
                     asyncio.create_task(handle_speech_turn(bytes(speech_buffer)))
 
                 speech_buffer.clear()
-                silence_chunks = 0
+                silence_bytes = 0
                 is_speaking = False
                 speech_start_time = None
 
@@ -326,10 +352,10 @@ async def audio_pipeline_worker():
         except Exception as e:
             logger.error("💥 Audio pipeline worker error: %s. Resetting state.", e)
             speech_buffer.clear()
-            silence_chunks = 0
+            silence_bytes = 0
             is_speaking = False
             speech_start_time = None
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0.03)
 
 
 # ---------------------------------------------------------------------------
@@ -345,17 +371,13 @@ async def _warmup_agent():
     except Exception as e:
         logger.warning("⚠️ Laptop index pre-load warning: %s", e)
     try:
-        await asyncio.to_thread(agent.stt.load_model)
+        await asyncio.to_thread(agent.stt.warmup)
     except Exception as e:
         logger.warning("⚠️ STT pre-load warning: %s", e)
     try:
         await agent.llm.warmup()
     except Exception as e:
         logger.warning("⚠️ LLM warmup warning: %s", e)
-    try:
-        await asyncio.to_thread(agent.tts.warmup_voice_clone)
-    except Exception as e:
-        logger.warning("⚠️ Voice clone warmup warning: %s", e)
 
 
 @app.on_event("startup")
@@ -384,10 +406,6 @@ async def shutdown_event():
     if agent:
         try:
             agent.memory.end_session()
-        except Exception:
-            pass
-        try:
-            agent.tts.clone_client.close()
         except Exception:
             pass
 
@@ -425,14 +443,18 @@ async def health_check():
     }
 
 
+_STATUS_CACHE_TTL = 10.0
+_status_cache: dict = {"ts": 0.0, "llm_reachable": False, "llm_model": None, "memory_stats": None}
+
+
 @app.get("/api/status")
 async def api_status():
-    """Returns a comprehensive server & agent status object."""
+    """Returns a comprehensive server & agent status object (cached 10s for zero UI polling lag)."""
     stt_loaded = False
     tts_available = False
-    llm_reachable = False
-    llm_model = None
-    memory_stats = None
+    llm_reachable = _status_cache["llm_reachable"]
+    llm_model = _status_cache["llm_model"]
+    memory_stats = _status_cache["memory_stats"]
 
     if agent:
         try:
@@ -445,18 +467,23 @@ async def api_status():
             )
         except Exception:
             pass
-        try:
-            llm_reachable = await agent.llm.check_health()
-            if llm_reachable:
-                llm_model = await agent.llm.resolve_model()
-            else:
-                llm_model = agent.llm.model
-        except Exception:
-            pass
-        try:
-            memory_stats = agent.memory.get_stats()
-        except Exception:
-            pass
+        now = time.time()
+        if (now - _status_cache["ts"]) >= _STATUS_CACHE_TTL or memory_stats is None:
+            try:
+                llm_reachable = await agent.llm.check_health()
+                llm_model = await agent.llm.resolve_model() if llm_reachable else agent.llm.model
+            except Exception:
+                pass
+            try:
+                memory_stats = agent.memory.get_stats()
+            except Exception:
+                pass
+            _status_cache.update({
+                "ts": now,
+                "llm_reachable": llm_reachable,
+                "llm_model": llm_model,
+                "memory_stats": memory_stats,
+            })
 
     uptime = time.time() - _server_start_time
 
@@ -478,7 +505,7 @@ async def api_status():
 
 
 async def _sync_pc_audio_node(mode_id: int):
-    """Starts PC audio daemon for Modes 2..6 or stops it for Mode 1 Lockdown."""
+    """Starts PC audio daemon for Modes 2..7 or stops it for Mode 1 Lockdown."""
     if os.environ.get("KAKU_DISABLE_AUDIO_SPAWN") == "1":
         return
     root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -548,6 +575,7 @@ async def api_select_mode(req: ModeSelectRequest):
         spec = agent.mode_manager.set_mode(req.mode)
         agent.pending_clarification = None
         agent.last_options = []
+        agent.last_sources = []
         await _notify_mode_changed()
         logger.info("🎛️ Mode switched to %s", spec.name)
         return {"ok": True, **agent.mode_manager.list_modes_payload()}
@@ -579,7 +607,7 @@ async def api_chat(req: ChatRequest, request: Request):
         logger.warning("🚫 Rate limit exceeded for IP: %s", client_ip)
         return JSONResponse(
             status_code=429,
-            content={"error": "Rate limit exceeded. Maximum 10 requests per minute."}
+            content={"error": "Rate limit exceeded. Maximum 40 requests per minute."}
         )
 
     if not agent:
@@ -589,6 +617,7 @@ async def api_chat(req: ChatRequest, request: Request):
     prev_mode = agent.mode_manager.active_mode_id
     reply = await agent.handle_user_input(req.message)
     options = list(getattr(agent, "last_options", []) or [])
+    sources = list(getattr(agent, "last_sources", []) or [])
     elapsed_ms = (time.time() - start_ts) * 1000.0
     _response_latencies_ms.append(elapsed_ms)
     _total_turns_processed += 1
@@ -599,15 +628,28 @@ async def api_chat(req: ChatRequest, request: Request):
     if req.speak and agent.mode_manager.can_use_speaker() and manager.active_audio_sockets:
         tts_pcm = await asyncio.to_thread(agent.synthesize_safe, reply)
         if tts_pcm:
+            global _ignore_audio_until
+            _ignore_audio_until = max(_ignore_audio_until, time.time()) + (len(tts_pcm) / 32000.0) + 0.25
             await manager.send_audio_to_clients(tts_pcm)
 
     await manager.broadcast_event({
         "event": "response",
         "text": reply,
         "options": options,
+        "sources": sources,
         "source": "api",
     })
-    return {"reply": reply, "options": options, "latency_ms": round(elapsed_ms, 1)}
+    return {"reply": reply, "options": options, "sources": sources, "latency_ms": round(elapsed_ms, 1)}
+
+
+@app.post("/api/chat/clear")
+async def api_chat_clear():
+    if agent:
+        agent.pending_clarification = None
+        agent.last_options = []
+        agent.last_sources = []
+        agent.memory.start_fresh_session()
+    return {"ok": True}
 
 
 @app.get("/api/telemetry")
@@ -618,7 +660,7 @@ async def api_telemetry():
     battery = "Desktop"
     try:
         import psutil
-        cpu = psutil.cpu_percent()
+        cpu = psutil.cpu_percent(interval=None)
         vm = psutil.virtual_memory()
         ram = vm.percent
         ram_total_gb = round(vm.total / (1024 ** 3), 1)
@@ -640,8 +682,23 @@ async def api_telemetry():
 
 
 # ---------------------------------------------------------------------------
-# Mode-Specific Workspace Endpoints (Modes 3, 4, 5, 6)
+# Mode-Specific Workspace Endpoints (Modes 3, 4, 5, 6, 7)
 # ---------------------------------------------------------------------------
+
+class StudySearchRequest(BaseModel):
+    query: str
+
+
+@app.post("/api/study/search")
+async def api_study_search(req: StudySearchRequest):
+    if not agent:
+        return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready."})
+    ok, err = agent.mode_manager.check_capability("internet")
+    if not ok:
+        return JSONResponse(status_code=403, content={"ok": False, "error": err})
+    res = await agent.study.search_and_gather(req.query)
+    return {"ok": True, "query": res.get("query"), "sources": res.get("sources", [])}
+
 
 @app.get("/api/tools/apps")
 async def api_tools_apps():
@@ -662,6 +719,12 @@ async def api_tools_apps():
 class StudioScaffoldRequest(BaseModel):
     name: str
     template: str = "ml_pipeline"
+
+
+class StudioSaveRequest(BaseModel):
+    path: str
+    content: str
+    overwrite: bool = True
 
 
 @app.get("/api/studio/files")
@@ -704,11 +767,24 @@ async def api_studio_read(path: str):
     return {"ok": True, "path": path, "content": content}
 
 
+@app.post("/api/studio/save")
+async def api_studio_save(req: StudioSaveRequest):
+    if not agent:
+        return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready."})
+    ok, err = agent.mode_manager.check_capability("file_write")
+    if not ok:
+        return JSONResponse(status_code=403, content={"ok": False, "error": err})
+    status, msg = agent.studio.write_project_file(req.path, req.content, overwrite=req.overwrite)
+    if status == "blocked":
+        return JSONResponse(status_code=403, content={"ok": False, "error": msg})
+    return {"ok": status == "written", "status": status, "message": msg}
+
+
 @app.post("/api/studio/scaffold")
 async def api_studio_scaffold(req: StudioScaffoldRequest):
     if not agent:
         return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready."})
-    ok, err = agent.mode_manager.check_capability("files")
+    ok, err = agent.mode_manager.check_capability("file_write")
     if not ok:
         return JSONResponse(status_code=403, content={"ok": False, "error": err})
     msg = agent.studio.scaffold_aiml_project(req.name, req.template)
@@ -734,129 +810,6 @@ async def api_robotics_estop():
         return JSONResponse(status_code=403, content={"ok": False, "error": err})
     msg = agent.robotics.engage_estop()
     return {"ok": True, "message": msg, **agent.robotics.get_status()}
-
-
-# ---------------------------------------------------------------------------
-# Voice Cloning Endpoints (Record / Upload / Toggle / Test)
-# ---------------------------------------------------------------------------
-
-class VoiceUploadRequest(BaseModel):
-    filename: str
-    audio_b64: str
-
-
-class VoiceToggleRequest(BaseModel):
-    mode: str  # "cloned" or "piper"
-
-
-class VoiceTestRequest(BaseModel):
-    text: str = "Hello, my voice is now calibrated and cloned to match yours."
-
-
-@app.get("/api/voice-clone/status")
-async def voice_clone_status():
-    if not agent:
-        return {"engine_installed": False, "has_sample": False, "active_mode": "piper"}
-    return agent.tts.get_voice_status()
-
-
-@app.post("/api/voice-clone/record")
-async def voice_clone_record():
-    """Records 8 seconds from the laptop microphone, saves user_voice.wav, and activates cloned voice."""
-    global _recording_voice_sample
-    if not agent:
-        return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready yet."})
-    if not agent.mode_manager.can_use_mic():
-        return JSONResponse(status_code=403, content={"ok": False, "error": "Microphone access is blocked in Mode 1 (Text-Only Lockdown)."})
-
-    from scripts.record_voice_sample import record_voice_sample
-    _recording_voice_sample = True
-    try:
-        saved_path = await asyncio.to_thread(record_voice_sample, agent.tts.sample_path, 8.0, 24000)
-    except Exception as e:
-        return JSONResponse(status_code=500, content={"ok": False, "error": f"Recording failed: {e}"})
-    finally:
-        _recording_voice_sample = False
-
-    res = agent.tts.set_voice_mode("cloned")
-    # Warm up model in background
-    asyncio.create_task(asyncio.to_thread(agent.tts.warmup_voice_clone))
-    return {"ok": True, "saved_path": saved_path, **agent.tts.get_voice_status(), "switch_result": res}
-
-
-@app.post("/api/voice-clone/upload")
-async def voice_clone_upload(req: VoiceUploadRequest):
-    """Accepts any base64-encoded audio clip, converts to 24kHz mono WAV via FFmpeg, and activates cloned voice."""
-    if not agent:
-        return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready yet."})
-    import base64
-    import shutil
-    import subprocess
-    import tempfile
-
-    raw_bytes = base64.b64decode(req.audio_b64)
-    ext = os.path.splitext(req.filename or "clip.wav")[1] or ".wav"
-    os.makedirs(os.path.dirname(agent.tts.sample_path), exist_ok=True)
-
-    ffmpeg_bin = shutil.which("ffmpeg")
-    if not ffmpeg_bin:
-        candidate = r"D:\ffmpeg-7.1.1-essentials_build\ffmpeg-7.1.1-essentials_build\bin\ffmpeg.exe"
-        if os.path.isfile(candidate):
-            ffmpeg_bin = candidate
-
-    with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tf:
-        tf.write(raw_bytes)
-        tmp_in = tf.name
-
-    try:
-        if ffmpeg_bin:
-            subprocess.run(
-                [ffmpeg_bin, "-y", "-i", tmp_in, "-ac", "1", "-ar", "24000", "-t", "15", agent.tts.sample_path],
-                check=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-        elif ext.lower() == ".wav":
-            with open(agent.tts.sample_path, "wb") as out_f:
-                out_f.write(raw_bytes)
-        else:
-            return JSONResponse(status_code=400, content={"ok": False, "error": "FFmpeg not found to convert non-WAV audio."})
-    finally:
-        if os.path.exists(tmp_in):
-            os.remove(tmp_in)
-
-    res = agent.tts.set_voice_mode("cloned")
-    asyncio.create_task(asyncio.to_thread(agent.tts.warmup_voice_clone))
-    return {"ok": True, **agent.tts.get_voice_status(), "switch_result": res}
-
-
-@app.post("/api/voice-clone/toggle")
-async def voice_clone_toggle(req: VoiceToggleRequest):
-    if not agent:
-        return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready yet."})
-    return agent.tts.set_voice_mode(req.mode)
-
-
-@app.post("/api/voice-clone/test")
-async def voice_clone_test(req: VoiceTestRequest):
-    if not agent:
-        return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready yet."})
-    if not agent.mode_manager.can_use_speaker():
-        return JSONResponse(status_code=403, content={"ok": False, "error": "Speaker output is blocked in Mode 1 (Text-Only Lockdown)."})
-    pcm = await asyncio.to_thread(agent.synthesize_safe, req.text)
-    if pcm and manager.active_audio_sockets:
-        await manager.send_audio_to_clients(pcm)
-        return {"ok": True, "bytes": len(pcm), **agent.tts.get_voice_status()}
-    if pcm:
-        # Play locally on host speaker if no audio node is connected
-        try:
-            import sounddevice as sd
-            arr = np.frombuffer(pcm, dtype=np.int16)
-            await asyncio.to_thread(lambda: sd.play(arr, samplerate=16000, blocking=True))
-        except Exception:
-            pass
-        return {"ok": True, "bytes": len(pcm), **agent.tts.get_voice_status()}
-    return {"ok": False, "error": "TTS synthesis returned empty audio."}
 
 
 # ---------------------------------------------------------------------------

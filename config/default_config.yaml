@@ -27,36 +27,31 @@ wake_word:
 
 stt:
   engine: "faster-whisper"
-  model_size: "base.en"   # Options: tiny.en, base.en, small.en
-  device: "cpu"           # 'cuda' or 'cpu' (use cpu+int8 when cublas64_12.dll is absent)
-  compute_type: "int8"    # 'float16' for GPU, 'int8' for CPU
+  model_size: "base.en"   # Fast English-only model (CUDA float16 ~75ms)
+  device: "auto"          # 'auto' uses RTX CUDA (float16) with automatic CPU (int8) fallback
+  compute_type: "float16" # 'float16' for GPU, falls back to 'int8' on CPU
   beam_size: 1
   vad_filter: true
   vad_parameters:
-    min_silence_duration_ms: 400
-    speech_pad_ms: 100
+    min_silence_duration_ms: 180
+    speech_pad_ms: 50
 
 llm:
   provider: "ollama"
   base_url: "http://127.0.0.1:11434"
-  model: "llama3.2:3b"    # Options: llama3.2:3b, qwen2.5-coder:7b, qwen3.5:9b
-  temperature: 0.6
-  max_tokens: 300
+  model: "llama3.2:3b"    # Ultra-fast 2.0GB English chat (~270ms first token, keeps 6GB VRAM free)
+  temperature: 0.55
+  max_tokens: 320
   system_prompt: >
-    You are KAKU, a personal, highly intelligent, witty, and ultra-loyal AI assistant inspired by J.A.R.V.I.S.
-    You communicate directly through voice, so your responses must be concise, crisp, and conversational.
-    Never output markdown headers, bullets, or asterisks unless explicitly instructed.
-    Execute user instructions promptly and informatively.
+    You are KAKU, an intelligent, witty, loyal English AI assistant inspired by J.A.R.V.I.S.
+    Be helpful, direct, and natural in conversation—no filler, no robotic repetition, and always focus on the user's latest request.
 
 tts:
   engine: "piper"
   model_path: "models/en_US-lessac-medium.onnx"
   config_path: "models/en_US-lessac-medium.onnx.json"
-  speed: 1.05
+  speed: 1.08
   pitch: 1.0
-  voice_clone:
-    enabled: true
-    sample_path: "models/voice_clone/user_voice.wav"
 
 memory:
   db_path: "data/kaku_memory.sqlite"

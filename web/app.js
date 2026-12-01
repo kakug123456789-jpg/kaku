@@ -187,7 +187,7 @@ document.addEventListener("DOMContentLoaded", () => {
         } else if (data.event === "response") {
             // Skip events originating from the HTTP /api/chat call (already rendered by fetch handler)
             if (data.source === "api") return;
-            appendMessage("KAKU", data.text, "assistant-msg", "", data.options || []);
+            appendMessage("KAKU", data.text, "assistant-msg", "", data.options || [], data.sources || []);
             vadStatus.textContent = "VAD Idle";
             playNotificationBeep();
         } else if (data.event === "mode_changed" && data.mode) {
@@ -200,7 +200,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     // 2. Chat UI Helpers
-    function appendMessage(sender, text, className, latencyStr, options = []) {
+    function appendMessage(sender, text, className, latencyStr, options = [], sources = []) {
         removeTypingIndicator();
 
         const msgDiv = document.createElement("div");
@@ -218,6 +218,22 @@ document.addEventListener("DOMContentLoaded", () => {
             </div>
             <div class="msg-content">${escapeHtml(text)}</div>
         `;
+
+        if (Array.isArray(sources) && sources.length > 0) {
+            const srcWrap = document.createElement("div");
+            srcWrap.className = "msg-sources";
+            sources.slice(0, 4).forEach((src) => {
+                const a = document.createElement("a");
+                a.className = "source-chip";
+                a.href = src.url;
+                a.target = "_blank";
+                a.rel = "noopener noreferrer";
+                a.textContent = `🔗 ${src.title || src.source || "Source"}`;
+                srcWrap.appendChild(a);
+            });
+            msgDiv.appendChild(srcWrap);
+            updateStudySourcesList(sources);
+        }
 
         if (Array.isArray(options) && options.length > 0) {
             const optWrap = document.createElement("div");
@@ -277,7 +293,7 @@ document.addEventListener("DOMContentLoaded", () => {
             removeTypingIndicator();
             if (data.reply) {
                 const latStr = data.latency_ms ? ` (${Math.round(data.latency_ms)}ms)` : "";
-                appendMessage("KAKU", data.reply, "assistant-msg", latStr, data.options || []);
+                appendMessage("KAKU", data.reply, "assistant-msg", latStr, data.options || [], data.sources || []);
                 playNotificationBeep();
             } else if (data.error) {
                 appendMessage("KAKU", data.error, "assistant-msg");
@@ -369,24 +385,26 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     });
 
-    document.getElementById("btn-clear-chat")?.addEventListener("click", () => {
+    document.getElementById("btn-clear-chat")?.addEventListener("click", async () => {
         chatFeed.innerHTML = "";
         messageCount = 0;
         if (msgCounter) {
             msgCounter.textContent = "0 msgs";
         }
+        try {
+            await fetch("/api/chat/clear", { method: "POST" });
+        } catch (e) {}
     });
 
-    // 5. Periodic Telemetry & Status Fetch
+    // 5. Periodic Telemetry & Status Fetch (Separated & Visibility-Aware)
     const pillOllama = document.getElementById("pill-ollama");
     const valOllama = document.getElementById("val-ollama");
+    let lastStatusFetch = 0;
 
     async function fetchTelemetry() {
+        if (document.hidden) return;
         try {
-            const [telRes, statusRes] = await Promise.all([
-                fetch("/api/telemetry"),
-                fetch("/api/status"),
-            ]);
+            const telRes = await fetch("/api/telemetry");
             if (telRes.ok) {
                 const data = await telRes.json();
                 if (data.cpu_percent !== undefined) {
@@ -412,14 +430,19 @@ document.addEventListener("DOMContentLoaded", () => {
                     metricSpecs.textContent = `${data.cpu_cores}C • ${data.ram_total_gb}GB`;
                 }
             }
-            if (statusRes.ok && pillOllama && valOllama) {
-                const status = await statusRes.json();
-                if (status.llm_reachable) {
-                    valOllama.textContent = status.llm_model || "Online";
-                    pillOllama.querySelector(".status-dot").className = "status-dot green";
-                } else {
-                    valOllama.textContent = "Offline";
-                    pillOllama.querySelector(".status-dot").className = "status-dot red";
+            const now = Date.now();
+            if (pillOllama && valOllama && (now - lastStatusFetch >= 12000 || lastStatusFetch === 0)) {
+                lastStatusFetch = now;
+                const statusRes = await fetch("/api/status");
+                if (statusRes.ok) {
+                    const status = await statusRes.json();
+                    if (status.llm_reachable) {
+                        valOllama.textContent = status.llm_model || "Online";
+                        pillOllama.querySelector(".status-dot").className = "status-dot green";
+                    } else {
+                        valOllama.textContent = "Offline";
+                        pillOllama.querySelector(".status-dot").className = "status-dot red";
+                    }
                 }
             }
         } catch (e) {
@@ -429,11 +452,16 @@ document.addEventListener("DOMContentLoaded", () => {
     setInterval(fetchTelemetry, 3000);
     fetchTelemetry();
 
-    // 6. Audio Waveform Oscilloscope Animation
+    // 6. Audio Waveform Oscilloscope Animation (paused when M1 locked or tab hidden)
     let phase = 0;
+    let waveformRaf = null;
     function renderWaveform() {
+        if (currentModeId === 1 || document.hidden) {
+            waveformRaf = null;
+            return;
+        }
         ctx.clearRect(0, 0, canvas.width, canvas.height);
-        
+
         ctx.lineWidth = isSpeaking ? 3 : 1.5;
         ctx.strokeStyle = isSpeaking ? "#00d2ff" : "rgba(0, 210, 255, 0.35)";
         ctx.shadowBlur = isSpeaking ? 12 : 4;
@@ -452,156 +480,17 @@ document.addEventListener("DOMContentLoaded", () => {
         ctx.stroke();
 
         phase += isSpeaking ? 0.15 : 0.04;
-        requestAnimationFrame(renderWaveform);
+        waveformRaf = requestAnimationFrame(renderWaveform);
     }
-    renderWaveform();
+    function ensureWaveformRunning() {
+        if (!waveformRaf && currentModeId >= 2 && !document.hidden) {
+            waveformRaf = requestAnimationFrame(renderWaveform);
+        }
+    }
+    ensureWaveformRunning();
     connectEventSocket();
 
-    // 7. Personal Voice Cloning Controls
-    const voiceModeBadge = document.getElementById("voice-mode-badge");
-    const voiceHint = document.getElementById("voice-hint");
-    const btnRecordVoice = document.getElementById("btn-record-voice");
-    const btnUploadVoice = document.getElementById("btn-upload-voice");
-    const btnToggleVoice = document.getElementById("btn-toggle-voice");
-    const btnTestVoice = document.getElementById("btn-test-voice");
-    const voiceFileInput = document.getElementById("voice-file-input");
-
-    async function refreshVoiceStatus() {
-        try {
-            const res = await fetch("/api/voice-clone/status");
-            if (!res.ok) return;
-            const st = await res.json();
-            if (voiceModeBadge) {
-                if (st.active_mode === "cloned") {
-                    voiceModeBadge.textContent = "Your Cloned Voice";
-                    voiceModeBadge.style.color = "var(--status-green)";
-                    voiceModeBadge.style.borderColor = "var(--status-green)";
-                } else {
-                    voiceModeBadge.textContent = "Piper Default";
-                    voiceModeBadge.style.color = "var(--accent-cyan)";
-                    voiceModeBadge.style.borderColor = "var(--border-glass)";
-                }
-            }
-            if (voiceHint) {
-                if (!st.engine_installed) {
-                    voiceHint.textContent = "Voice cloning engine is installing... Piper default active meanwhile.";
-                } else if (st.has_sample) {
-                    voiceHint.textContent = st.active_mode === "cloned"
-                        ? "Cloned voice active! Speak or test anytime."
-                        : "Your voice sample is saved. Click 'Switch Voice' to activate.";
-                } else {
-                    voiceHint.textContent = "Read aloud for 8s or upload a clear audio clip to clone your voice.";
-                }
-            }
-        } catch (e) {}
-    }
-
-    if (btnRecordVoice) {
-        btnRecordVoice.addEventListener("click", async () => {
-            const origText = btnRecordVoice.textContent;
-            btnRecordVoice.disabled = true;
-            if (voiceHint) {
-                voiceHint.textContent = "Speak clearly now: 'Hey Kaku, systems are online. Open my workspace and tell me the time.'";
-            }
-            let secs = 8;
-            const timer = setInterval(() => {
-                secs--;
-                btnRecordVoice.textContent = secs > 0 ? `🔴 Recording (${secs}s)...` : "⏳ Processing...";
-            }, 1000);
-            btnRecordVoice.textContent = "🔴 Recording (8s)...";
-
-            try {
-                const res = await fetch("/api/voice-clone/record", { method: "POST" });
-                const data = await res.json();
-                clearInterval(timer);
-                if (data.ok) {
-                    appendMessage("KAKU", "Voice sample captured! Switching to your cloned voice now.", "assistant-msg");
-                } else {
-                    appendMessage("KAKU", `Voice recording failed: ${data.error}`, "assistant-msg");
-                }
-            } catch (err) {
-                clearInterval(timer);
-                appendMessage("KAKU", `Voice recording error: ${err.message}`, "assistant-msg");
-            } finally {
-                btnRecordVoice.disabled = false;
-                btnRecordVoice.textContent = origText;
-                refreshVoiceStatus();
-            }
-        });
-    }
-
-    if (btnUploadVoice && voiceFileInput) {
-        btnUploadVoice.addEventListener("click", () => voiceFileInput.click());
-        voiceFileInput.addEventListener("change", () => {
-            const file = voiceFileInput.files?.[0];
-            if (!file) return;
-            const reader = new FileReader();
-            reader.onload = async () => {
-                const b64 = String(reader.result).split(",")[1] || "";
-                try {
-                    const res = await fetch("/api/voice-clone/upload", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ filename: file.name, audio_b64: b64 })
-                    });
-                    const data = await res.json();
-                    if (data.ok) {
-                        appendMessage("KAKU", `Uploaded '${file.name}'. Your cloned voice is now active!`, "assistant-msg");
-                    } else {
-                        appendMessage("KAKU", `Upload failed: ${data.error}`, "assistant-msg");
-                    }
-                } catch (err) {
-                    appendMessage("KAKU", `Upload error: ${err.message}`, "assistant-msg");
-                } finally {
-                    voiceFileInput.value = "";
-                    refreshVoiceStatus();
-                }
-            };
-            reader.readAsDataURL(file);
-        });
-    }
-
-    if (btnToggleVoice) {
-        btnToggleVoice.addEventListener("click", async () => {
-            const isCloned = voiceModeBadge?.textContent?.includes("Cloned");
-            const nextMode = isCloned ? "piper" : "cloned";
-            try {
-                const res = await fetch("/api/voice-clone/toggle", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ mode: nextMode })
-                });
-                const data = await res.json();
-                if (!data.ok && data.error) {
-                    appendMessage("KAKU", data.error, "assistant-msg");
-                }
-            } catch (e) {}
-            refreshVoiceStatus();
-        });
-    }
-
-    if (btnTestVoice) {
-        btnTestVoice.addEventListener("click", async () => {
-            btnTestVoice.disabled = true;
-            try {
-                const res = await fetch("/api/voice-clone/test", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ text: "Good evening. Kaku neural voice calibration is complete and online." })
-                });
-                const data = await res.json();
-                if (!data.ok && data.error) {
-                    appendMessage("KAKU", data.error, "assistant-msg");
-                }
-            } catch (e) {}
-            btnTestVoice.disabled = false;
-        });
-    }
-
-    refreshVoiceStatus();
-    setInterval(refreshVoiceStatus, 8000);
-
-    // 8. 5+1 Operational Mode Bar, Sidebar, & Per-Mode Workspace Views
+    // 7. 5+1 Operational Mode Bar, Sidebar, & Per-Mode Workspace Views
     const valMode = document.getElementById("val-mode");
     const activeModeTitle = document.getElementById("active-mode-title");
     const modeDesc = document.getElementById("mode-desc");
@@ -611,7 +500,10 @@ document.addEventListener("DOMContentLoaded", () => {
     const panelLockdown = document.getElementById("panel-lockdown");
     const panelVoice = document.getElementById("panel-voice");
     const panelApps = document.getElementById("panel-apps");
+    const panelStudy = document.getElementById("panel-study");
     const panelStudio = document.getElementById("panel-studio");
+    const studioWriteCol = document.getElementById("studio-write-col");
+    const studioPanelTitle = document.getElementById("studio-panel-title");
     const panelAutopilot = document.getElementById("panel-autopilot");
     const panelRobotics = document.getElementById("panel-robotics");
 
@@ -633,10 +525,12 @@ document.addEventListener("DOMContentLoaded", () => {
             const flags = [
                 ["Mic", mode.allow_mic],
                 ["Speaker", mode.allow_speaker],
-                ["Camera", mode.allow_camera],
                 ["Apps", mode.allow_apps],
                 ["Files", mode.allow_files],
+                ["Edit Files", mode.allow_file_write],
+                ["Internet", mode.allow_internet],
                 ["Auto-Pilot", mode.allow_autopilot],
+                ["Camera", mode.allow_camera],
                 ["Robotics", mode.allow_robotics],
             ];
             permPills.innerHTML = flags
@@ -652,14 +546,19 @@ document.addEventListener("DOMContentLoaded", () => {
         if (panelLockdown) panelLockdown.style.display = mode.id === 1 ? "block" : "none";
         if (panelVoice) panelVoice.style.display = mode.id >= 2 ? "block" : "none";
         if (panelApps) panelApps.style.display = mode.id >= 3 ? "block" : "none";
-        if (panelStudio) panelStudio.style.display = mode.id >= 4 ? "block" : "none";
+        if (panelStudy) panelStudy.style.display = mode.id === 7 ? "block" : "none";
+        if (panelStudio) panelStudio.style.display = mode.id >= 3 ? "block" : "none";
+        if (studioWriteCol) studioWriteCol.style.display = mode.allow_file_write ? "block" : "none";
+        if (studioPanelTitle) {
+            studioPanelTitle.textContent = mode.allow_file_write
+                ? "CSE AI/ML Mentor & File Studio (Read + Create/Edit)"
+                : "Workspace File Explorer (Read Access)";
+        }
         if (panelAutopilot) panelAutopilot.style.display = mode.id === 5 ? "block" : "none";
         if (panelRobotics) panelRobotics.style.display = mode.id === 6 ? "block" : "none";
 
         // Enforce Mode 1 hardware lockout in the UI
         if (btnMic) btnMic.disabled = !mode.allow_mic;
-        if (btnRecordVoice) btnRecordVoice.disabled = !mode.allow_mic;
-        if (btnTestVoice) btnTestVoice.disabled = !mode.allow_speaker;
         if (btnVoiceReply) {
             if (!mode.allow_speaker) {
                 speakReplies = false;
@@ -673,11 +572,15 @@ document.addEventListener("DOMContentLoaded", () => {
             }
         }
 
-        // Load mode-specific data
+        // Load mode-specific data only when mode changes or initialized
+        if (mode.id >= 2) ensureWaveformRunning();
         if (mode.id >= 3) refreshRunningApps();
-        if (mode.id >= 4) refreshStudioFiles("");
+        if (mode.allow_files) refreshStudioFiles("");
         if (mode.id === 6) refreshRoboticsStatus();
+        lastAppliedModeId = mode.id;
     }
+
+    let lastAppliedModeId = null;
 
     async function selectMode(modeId) {
         try {
@@ -700,11 +603,14 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     async function fetchModeState() {
+        if (document.hidden) return;
         try {
             const res = await fetch("/api/modes");
             if (res.ok) {
                 const data = await res.json();
-                applyModeUI(data.active_mode);
+                if (data.active_mode && data.active_mode.id !== lastAppliedModeId) {
+                    applyModeUI(data.active_mode);
+                }
             }
         } catch (e) {}
     }
@@ -888,5 +794,55 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     fetchModeState();
-    setInterval(fetchModeState, 5000);
+    setInterval(fetchModeState, 15000);
+
+    // 9. Study Mode Panel & Live Citations (Mode 7)
+    const studyTopicInput = document.getElementById("study-topic-input");
+    const btnStudySearch = document.getElementById("btn-study-search");
+    const studySourcesList = document.getElementById("study-sources-list");
+
+    function updateStudySourcesList(sources) {
+        if (!studySourcesList) return;
+        if (!Array.isArray(sources) || sources.length === 0) {
+            studySourcesList.style.display = "none";
+            studySourcesList.innerHTML = "";
+            return;
+        }
+        studySourcesList.style.display = "flex";
+        studySourcesList.innerHTML = `<span style="font-size:0.75rem;color:var(--text-secondary);">Sources:</span>`;
+        sources.slice(0, 4).forEach((src) => {
+            const a = document.createElement("a");
+            a.className = "source-chip";
+            a.href = src.url;
+            a.target = "_blank";
+            a.rel = "noopener noreferrer";
+            a.textContent = `🔗 ${src.title || src.source || "Reference"}`;
+            studySourcesList.appendChild(a);
+        });
+    }
+
+    btnStudySearch?.addEventListener("click", () => {
+        const topic = studyTopicInput?.value.trim();
+        if (!topic) return;
+        userInput.value = topic;
+        chatForm.dispatchEvent(new Event("submit"));
+    });
+
+    document.querySelectorAll(".study-mode-chip").forEach((chip) => {
+        chip.addEventListener("click", () => {
+            const topic = studyTopicInput?.value.trim();
+            if (!topic) {
+                studyTopicInput?.focus();
+                return;
+            }
+            userInput.value = `${chip.dataset.prefix || ""}${topic}`;
+            chatForm.dispatchEvent(new Event("submit"));
+        });
+    });
+
+    document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) {
+            ensureWaveformRunning();
+        }
+    });
 });

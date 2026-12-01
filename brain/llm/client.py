@@ -6,6 +6,7 @@ Zero-cloud, high-throughput inference engine connector.
 import asyncio
 import httpx
 import logging
+import time
 from typing import AsyncGenerator, Dict, List, Optional
 
 logger = logging.getLogger("KakuLLM")
@@ -19,6 +20,7 @@ _RETRY_DELAY = 2.0
 _MODEL_PREFERENCE_ORDER = [
     "llama3.2:3b",
     "llama3.2",
+    "qwen3.5:9b",
     "qwen2.5",
     "mistral",
     "qwen3",
@@ -31,16 +33,24 @@ class OllamaClient:
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.active_model: Optional[str] = None
+        self._tags_cache: List[str] = []
+        self._tags_cache_ts: float = 0.0
 
-    async def get_available_models(self) -> List[str]:
-        """Returns list of installed Ollama model names, or empty list if unreachable."""
+    async def get_available_models(self, force_refresh: bool = False) -> List[str]:
+        """Returns list of installed Ollama model names (cached 30s to avoid per-turn overhead)."""
+        now = time.time()
+        if not force_refresh and self._tags_cache and (now - self._tags_cache_ts) < 30.0:
+            return self._tags_cache
         url = f"{self.base_url}/api/tags"
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
                 response = await client.get(url)
                 response.raise_for_status()
                 data = response.json()
-                return [m.get("name") for m in data.get("models", []) if m.get("name")]
+                models = [m.get("name") for m in data.get("models", []) if m.get("name")]
+                self._tags_cache = models
+                self._tags_cache_ts = now
+                return models
         except Exception:
             return []
 
@@ -49,6 +59,8 @@ class OllamaClient:
         Ensures an installed Ollama model is selected.
         Uses configured self.model if available; otherwise falls back to best installed model.
         """
+        if self.active_model and (time.time() - self._tags_cache_ts) < 30.0:
+            return self.active_model
         available = await self.get_available_models()
         if not available:
             return self.model
@@ -108,33 +120,34 @@ class OllamaClient:
             logger.warning("⚠️ Ollama warmup failed (%s).", e)
             return False
 
-    async def generate_response(
+    async def _post_chat(
         self,
-        messages: List[Dict[str, str]],
-        temperature: float = 0.6,
-        max_tokens: int = 300
+        target_model: str,
+        messages: List[Dict[str, object]],
+        temperature: float,
+        max_tokens: int,
+        timeout_s: float = _LLM_REQUEST_TIMEOUT,
+        keep_alive: str = "30m",
     ) -> str:
-        """Sends chat history to local Ollama and returns complete response text.
-        Retries once on connection error after a 2-second delay."""
+        """Posts a chat payload to local Ollama with single-retry connection recovery."""
         url = f"{self.base_url}/api/chat"
-        target_model = await self.resolve_model()
         payload: Dict[str, object] = {
             "model": target_model,
             "messages": messages,
             "stream": False,
-            "keep_alive": "30m",
+            "keep_alive": keep_alive,
             "options": {
                 "temperature": temperature,
-                "num_predict": max_tokens
-            }
+                "num_predict": max_tokens,
+                "num_ctx": 4096,
+            },
         }
-        # Disable chain-of-thought thinking tokens on thinking models for low-latency voice output
         if any(tag in target_model.lower() for tag in ("qwen3", "deepseek-r1")):
             payload["think"] = False
 
         last_error: Optional[Exception] = None
-        for attempt in range(2):  # Try up to 2 times (initial + 1 retry)
-            async with httpx.AsyncClient(timeout=_LLM_REQUEST_TIMEOUT) as client:
+        for attempt in range(2):
+            async with httpx.AsyncClient(timeout=timeout_s) as client:
                 try:
                     response = await client.post(url, json=payload)
                     response.raise_for_status()
@@ -147,20 +160,30 @@ class OllamaClient:
                         await asyncio.sleep(_RETRY_DELAY)
                         continue
                 except httpx.TimeoutException as e:
-                    logger.error("⏱️ Ollama request timed out after %ds: %s", int(_LLM_REQUEST_TIMEOUT), e)
+                    logger.error("⏱️ Ollama request timed out after %ds: %s", int(timeout_s), e)
                     return "My neural core is taking longer than expected. Please try again."
                 except httpx.HTTPError as e:
                     logger.error("❌ Ollama HTTP error: %s", e)
                     return "I am currently unable to reach my local neural core. Please ensure Ollama is running."
 
-        # Exhausted retries on connection error
         logger.error("❌ Ollama connection failed after retry: %s", last_error)
         return "I am currently unable to reach my local neural core. Please ensure Ollama is running."
+
+    async def generate_response(
+        self,
+        messages: List[Dict[str, str]],
+        temperature: float = 0.6,
+        max_tokens: int = 300
+    ) -> str:
+        """Sends chat history to local Ollama and returns complete response text."""
+        target_model = await self.resolve_model()
+        return await self._post_chat(target_model, list(messages), temperature, max_tokens)
 
     async def stream_response(
         self,
         messages: List[Dict[str, str]],
-        temperature: float = 0.6
+        temperature: float = 0.55,
+        max_tokens: int = 150,
     ) -> AsyncGenerator[str, None]:
         """Streams tokens from local Ollama for low-latency voice synthesis pipelining."""
         url = f"{self.base_url}/api/chat"
@@ -169,13 +192,19 @@ class OllamaClient:
             "model": target_model,
             "messages": messages,
             "stream": True,
-            "options": {"temperature": temperature}
+            "keep_alive": "30m",
+            "options": {
+                "temperature": temperature,
+                "num_predict": max_tokens,
+                "num_ctx": 4096,
+            },
         }
         if any(tag in target_model.lower() for tag in ("qwen3", "deepseek-r1")):
             payload["think"] = False
 
-        async with httpx.AsyncClient(timeout=60.0) as client:
+        async with httpx.AsyncClient(timeout=35.0) as client:
             async with client.stream("POST", url, json=payload) as response:
+                response.raise_for_status()
                 async for line in response.aiter_lines():
                     if line:
                         import json
