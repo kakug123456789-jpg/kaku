@@ -1,0 +1,104 @@
+name: Monthly KAKU Update and Optimization Reminder
+
+on:
+  schedule:
+    # 03:30 UTC = 09:00 AM IST (Asia/Kolkata) on the 1st and 2nd of every month
+    - cron: "30 3 1,2 * *"
+  workflow_dispatch:
+    inputs:
+      simulate_day:
+        description: "Optional day override for testing ('1' or '2')"
+        required: false
+        default: ""
+
+jobs:
+  check-and-remind:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 30
+
+      - name: Evaluate update status and send reminder email
+        env:
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          GMAIL_ADDRESS: kakug123456789@gmail.com
+          SIMULATE_DAY: ${{ inputs.simulate_day }}
+        run: |
+          python3 - <<'EOF'
+          import datetime
+          import os
+          import smtplib
+          import subprocess
+          from email.message import EmailMessage
+
+          ist = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+          now_ist = datetime.datetime.now(ist)
+          sim_day = os.environ.get("SIMULATE_DAY", "").strip()
+          day = int(sim_day) if sim_day.isdigit() else now_ist.day
+
+          first_of_month_ist = now_ist.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+          last_commit_iso = subprocess.check_output(
+              ["git", "log", "-n", "1", "--format=%cI"], text=True
+          ).strip()
+          last_commit_dt = datetime.datetime.fromisoformat(last_commit_iso).astimezone(ist)
+          updated_since_first = last_commit_dt >= first_of_month_ist
+
+          print(
+              f"IST now={now_ist.isoformat()} | day={day} | "
+              f"last_commit={last_commit_dt.isoformat()} | updated_since_first={updated_since_first}"
+          )
+
+          should_send = False
+          subject = ""
+          body = ""
+
+          if day == 1:
+              should_send = True
+              subject = f"Monthly Reminder ({now_ist.strftime('%B %Y')}): Update and Optimize KAKU Project"
+              body = (
+                  "Hello,\n\n"
+                  "Today is the 1st of the month — time for your scheduled Project KAKU update and optimization review.\n\n"
+                  "Suggested checklist:\n"
+                  "- Refactor rough edges and improve features/workflows across Modes 1-7\n"
+                  "- Benchmark STT, LLM, and TTS latency with scripts/verify_kaku.py\n"
+                  "- Clean up unused files, logs, or dependencies\n"
+                  "- Commit and push improvements to GitHub (kakug123456789-jpg/kaku)\n\n"
+                  "If no commit is pushed on the 1st, a follow-up reminder will be sent tomorrow (the 2nd).\n"
+              )
+          elif day == 2:
+              if updated_since_first:
+                  print("Repository already updated since the 1st of this month. Skipping follow-up email.")
+              else:
+                  should_send = True
+                  subject = f"Follow-up Reminder ({now_ist.strftime('%B %Y')}): KAKU Project Still Needs Monthly Update"
+                  body = (
+                      "Hello,\n\n"
+                      f"You did not push any update to Project KAKU on the 1st of {now_ist.strftime('%B')}.\n"
+                      f"Last recorded commit: {last_commit_dt.strftime('%Y-%m-%d %H:%M IST')}.\n\n"
+                      "Take a few minutes today to review, optimize, verify, and push an improvement to GitHub (kakug123456789-jpg/kaku).\n"
+                  )
+          else:
+              print(f"Current IST day is {day}; reminder emails only run on the 1st or 2nd.")
+
+          if not should_send:
+              raise SystemExit(0)
+
+          app_pw = os.environ.get("GMAIL_APP_PASSWORD", "").strip()
+          addr = os.environ["GMAIL_ADDRESS"]
+          if not app_pw:
+              print("WARNING: GMAIL_APP_PASSWORD secret is not set in GitHub Actions; skipping email send.")
+              raise SystemExit(0)
+
+          msg = EmailMessage()
+          msg["From"] = addr
+          msg["To"] = addr
+          msg["Subject"] = subject
+          msg.set_content(body)
+
+          with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=30) as smtp:
+              smtp.login(addr, app_pw)
+              smtp.send_message(msg)
+          print(f"Sent reminder email to {addr}: {subject}")
+          EOF
