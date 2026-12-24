@@ -24,7 +24,7 @@
 
 .rail-header {
   height: var(--topbar-h);
-  padding: 0 16px;
+  padding: 0 var(--sp-4);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -55,14 +55,14 @@
 }
 
 .brand-title {
-  font-size: 13.5px;
+  font-size: var(--fs-md);
   font-weight: 600;
   letter-spacing: 0.08em;
   color: var(--text-primary);
 }
 
 .brand-sub {
-  font-size: 10px;
+  font-size: var(--fs-2xs);
   font-family: var(--font-mono);
   color: var(--text-muted);
   letter-spacing: 0.04em;
@@ -71,19 +71,19 @@
 .rail-scroll {
   flex: 1;
   overflow-y: auto;
-  padding: 12px 10px;
+  padding: var(--sp-3) var(--sp-2);
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--sp-4);
 }
 
 .mode-group-label {
-  font-size: 10px;
+  font-size: var(--fs-2xs);
   font-weight: 600;
   letter-spacing: 0.09em;
   text-transform: uppercase;
   color: var(--text-muted);
-  padding: 0 8px 4px;
+  padding: 0 var(--sp-2) var(--sp-1);
 }
 
 .mode-list {
@@ -320,7 +320,7 @@
 }
 
 .topbar-mode-title {
-  font-size: 13.5px;
+  font-size: var(--fs-md);
   font-weight: 600;
   color: var(--text-primary);
   white-space: nowrap;
