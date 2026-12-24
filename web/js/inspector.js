@@ -169,6 +169,7 @@ export function createInspectorController({
           <div class="insp-row"><span class="insp-field-label">Adaptive Route</span><button type="button" class="btn-ghost" id="vitals-adaptive-btn" style="height:22px;padding:0 8px;font-size:10px;">${adaptiveOn ? "ON" : "OFF"}</button></div>
           <div class="ctx-note mono" style="font-size:10px;">${escapeHtml(rtLabel)}</div>
           <div class="insp-row"><span class="insp-field-label">GPU VRAM</span><span class="mono" style="font-size:10.5px;">${escapeHtml(gpuStr)}</span></div>
+          ${o.gpu?.cpu_fallback_note ? `<div class="ctx-note mono" style="font-size:9.5px;color:var(--amber);">${escapeHtml(o.gpu.cpu_fallback_note)}</div>` : ""}
           <div class="insp-row"><span class="insp-field-label">Ears / STT</span><span class="mono" style="font-size:10.5px;">${escapeHtml(o.ears?.stt_device || "standby")} · ${o.ears?.audio_nodes ?? 0} node</span></div>
           <div class="insp-row"><span class="insp-field-label">VAD Gate</span><span class="mono" style="font-size:10px;">${escapeHtml(vadText)}</span></div>
           <div class="insp-row" style="gap:6px;">

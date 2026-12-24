@@ -60,6 +60,36 @@ def _parse_sqlite_ts(raw: Optional[str]) -> Optional[float]:
         return None
 
 
+def format_sqlite_recovery_message(db_path: str, exc: Exception) -> str:
+    """Builds an actionable recovery hint pointing at rolling backups in data/backups/."""
+    msg = str(exc or "").lower()
+    backup_dir = os.path.join(os.path.dirname(os.path.abspath(db_path)) or ".", "backups")
+    backups = []
+    if os.path.isdir(backup_dir):
+        backups = sorted(
+            (f for f in os.listdir(backup_dir) if f.endswith(".sqlite")),
+            reverse=True,
+        )
+    if "locked" in msg or "busy" in msg:
+        return (
+            f"SQLite database '{db_path}' is locked by another process. "
+            "Close duplicate KAKU instances (check Task Manager for python/pythonw) and retry."
+        )
+    if any(k in msg for k in ("malformed", "not a database", "corrupt", "disk image")):
+        if backups:
+            return (
+                f"SQLite database '{db_path}' appears corrupted ({exc}). "
+                f"Stop KAKU and restore the latest rolling backup from '{backup_dir}' "
+                f"(newest: {backups[0]})."
+            )
+        return (
+            f"SQLite database '{db_path}' appears corrupted ({exc}), and no rolling backups "
+            f"were found in '{backup_dir}'. Automatic recovery is impossible without a backup; "
+            "move the damaged file aside so KAKU can create a fresh database."
+        )
+    return f"SQLite database error at '{db_path}': {exc}"
+
+
 class MemoryManager:
     def __init__(
         self,
@@ -97,6 +127,14 @@ class MemoryManager:
 
     def _init_db(self):
         """Initialize all database tables, WAL journaling, and query indexes."""
+        try:
+            self._init_db_inner()
+        except sqlite3.DatabaseError as exc:
+            hint = format_sqlite_recovery_message(self.db_path, exc)
+            logger.error("💥 %s", hint)
+            raise RuntimeError(hint) from exc
+
+    def _init_db_inner(self):
         with self._connect() as conn:
             cursor = conn.cursor()
             cursor.execute("PRAGMA journal_mode=WAL")

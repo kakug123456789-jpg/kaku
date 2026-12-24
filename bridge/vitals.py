@@ -131,7 +131,13 @@ async def collect_vitals(
 
     # 2. GPU VRAM (TTL cached 15s to avoid spawning nvidia-smi repeatedly)
     gpu = await asyncio.to_thread(_probe_gpu_vram, force_refresh)
-    if gpu.get("available") and gpu.get("used_pct", 0) >= 94:
+    if not gpu.get("available"):
+        gpu = {
+            **gpu,
+            "cpu_fallback_note": "No NVIDIA GPU detected — running STT/LLM on CPU (expect higher latency).",
+        }
+        issues.append(gpu["cpu_fallback_note"])
+    elif gpu.get("used_pct", 0) >= 94:
         score -= 8
         issues.append("GPU VRAM pressure high (>94%)")
 
