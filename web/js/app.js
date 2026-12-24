@@ -1929,8 +1929,13 @@ async function init() {
   } catch {}
   connectWebSocket();
   startSparklineLoop();
-  // Visibility-aware, decoupled polling intervals eliminate background CPU/subprocess churn
-  setInterval(() => { if (!document.hidden) refreshStatus(); }, 15000);
+  // Visibility-aware, decoupled polling intervals eliminate background CPU/subprocess churn.
+  // /ws/events already pushes mode_changed and model_status live, so status poll relaxes to 30s when open.
+  setInterval(() => {
+    if (document.hidden) return;
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) refreshStatus();
+  }, 15000);
+  setInterval(() => { if (!document.hidden) refreshStatus(); }, 30000);
   setInterval(() => { if (!document.hidden) refreshTelemetry(); }, 10000);
   setInterval(() => { if (!document.hidden) refreshVitalsChip(); }, 20000);
   document.addEventListener("visibilitychange", () => {

@@ -488,8 +488,26 @@ class MemoryManager:
                 "DELETE FROM semantic_memory WHERE id NOT IN "
                 "(SELECT id FROM semantic_memory ORDER BY id DESC LIMIT 600)"
             )
+        # Incremental in-memory matrix cache update avoids full 600-BLOB reload on every turn
         with self._lock:
-            self._vec_cache = None
+            cache = self._vec_cache
+            if cache is not None and cache[0] == arr.shape[0]:
+                dim, meta, mat = cache
+                new_key = (source_type, source_ref)
+                keep_idx = [i for i, m in enumerate(meta) if (m[0], m[1]) != new_key]
+                if len(keep_idx) == len(meta):
+                    new_meta = [(source_type, source_ref, clean[:2000])] + meta
+                    new_mat = np.vstack([arr.reshape(1, -1), mat]) if mat.shape[0] > 0 else arr.reshape(1, -1)
+                else:
+                    new_meta = [(source_type, source_ref, clean[:2000])] + [meta[i] for i in keep_idx]
+                    kept_mat = mat[keep_idx] if keep_idx else np.empty((0, dim), dtype=np.float32)
+                    new_mat = np.vstack([arr.reshape(1, -1), kept_mat])
+                if len(new_meta) > 600:
+                    new_meta = new_meta[:600]
+                    new_mat = new_mat[:600]
+                self._vec_cache = (dim, new_meta, new_mat)
+            else:
+                self._vec_cache = None
 
     def _load_vec_matrix(self, expected_dim: int) -> tuple:
         """Builds and caches a contiguous float32 matrix for BLAS cosine similarity."""
