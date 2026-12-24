@@ -385,6 +385,11 @@ class StudioSaveRequest(BaseModel):
     overwrite: bool = True
 
 
+class StudioDiffRequest(BaseModel):
+    path: str = Field(..., min_length=1, max_length=512)
+    content: str = Field(..., max_length=500000)
+
+
 def _require_capability(capability: str) -> Optional[JSONResponse]:
     if not agent:
         return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready."})
@@ -1082,6 +1087,71 @@ async def api_studio_read(path: str):
     except Exception as exc:
         logger.error("Studio read error for %s: %s", target, exc)
         return JSONResponse(status_code=500, content={"ok": False, "error": "Could not read the requested file."})
+
+
+@app.post("/api/studio/diff")
+async def api_studio_diff(req: StudioDiffRequest):
+    """Returns a unified diff comparing on-disk file vs proposed editor content (plus git status)."""
+    import difflib
+    denied = _require_capability("files")
+    if denied:
+        return denied
+    if "\x00" in (req.path or ""):
+        return JSONResponse(status_code=400, content={"ok": False, "error": "Invalid path."})
+    target = agent.studio.resolve_path(req.path)
+    if not agent.studio._is_safe_path(target):
+        return JSONResponse(status_code=403, content={"ok": False, "error": "System or credential path blocked."})
+    if os.path.isfile(target):
+        try:
+            with open(target, "r", encoding="utf-8", errors="replace") as f:
+                disk_text = f.read(500000)
+        except Exception as exc:
+            logger.error("Diff read failed for %s: %s", target, exc)
+            return JSONResponse(status_code=500, content={"ok": False, "error": "Could not read file for diff."})
+    else:
+        disk_text = ""
+
+    diff_lines = list(
+        difflib.unified_diff(
+            disk_text.splitlines(),
+            (req.content or "").splitlines(),
+            fromfile=f"disk/{os.path.basename(target)}",
+            tofile=f"proposed/{os.path.basename(target)}",
+            lineterm="",
+        )
+    )
+    added = sum(1 for ln in diff_lines if ln.startswith("+") and not ln.startswith("+++"))
+    removed = sum(1 for ln in diff_lines if ln.startswith("-") and not ln.startswith("---"))
+
+    git_state = "untracked"
+    parent_dir = os.path.dirname(target)
+    if os.path.isdir(parent_dir):
+        try:
+            proc = subprocess.run(
+                ["git", "status", "--porcelain", "--", target],
+                cwd=parent_dir,
+                capture_output=True,
+                text=True,
+                timeout=3,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if proc.returncode == 0:
+                out = proc.stdout.strip()
+                git_state = out[:2].strip() if out else "clean"
+            else:
+                git_state = "no_git"
+        except Exception:
+            git_state = "no_git"
+
+    return {
+        "ok": True,
+        "path": target,
+        "has_changes": bool(diff_lines),
+        "added": added,
+        "removed": removed,
+        "git_state": git_state,
+        "diff": "\n".join(diff_lines[:400]),
+    }
 
 
 @app.post("/api/studio/save")

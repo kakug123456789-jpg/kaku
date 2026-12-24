@@ -130,6 +130,19 @@ class TestBridgeAPI(unittest.TestCase):
             self.assertEqual(self.client.get(f"/api/studio/read?path={os.path.join(td, 'missing.py')}").status_code, 404)
             self.assertEqual(self.client.get(r"/api/studio/read?path=C:\Windows\System32\drivers\etc\hosts").status_code, 403)
 
+            # Git-aware unified diff endpoint
+            df = self.client.post("/api/studio/diff", json={"path": sample, "content": "print('updated')\n"})
+            self.assertEqual(df.status_code, 200)
+            self.assertTrue(df.json()["has_changes"])
+            self.assertEqual(df.json()["added"], 1)
+            self.assertEqual(df.json()["removed"], 1)
+            self.assertIn("-print('exact')", df.json()["diff"])
+            self.assertIn("+print('updated')", df.json()["diff"])
+            df_same = self.client.post("/api/studio/diff", json={"path": sample, "content": "print('exact')\n"})
+            self.assertEqual(df_same.status_code, 200)
+            self.assertFalse(df_same.json()["has_changes"])
+            self.assertEqual(self.client.post("/api/studio/diff", json={"path": "x\x00.py", "content": ""}).status_code, 400)
+
     def test_sse_stream_and_sessions_and_speak_gate(self):
         import os
         import tempfile

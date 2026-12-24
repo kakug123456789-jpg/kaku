@@ -2345,3 +2345,35 @@ textarea:focus-visible {
   background: rgba(255, 255, 255, 0.04);
   color: var(--text-primary);
 }
+
+/* Inline Git-Aware Diff Viewer (Inspector -> Files) */
+.diff-viewer {
+  margin-top: 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: #07090d;
+  overflow: hidden;
+}
+
+.diff-summary {
+  padding: 4px 8px;
+  font-size: 10px;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.03);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.diff-lines {
+  max-height: 220px;
+  overflow: auto;
+  padding: 4px 0;
+  font-size: 10.8px;
+  line-height: 1.45;
+  white-space: pre;
+}
+
+.diff-lines > div { padding: 0 8px; }
+.diff-add { background: rgba(34, 197, 94, 0.14); color: #86efac; }
+.diff-del { background: rgba(239, 68, 68, 0.14); color: #fca5a5; }
+.diff-hunk { color: var(--accent); background: rgba(56, 189, 248, 0.08); }
+.diff-meta { color: var(--text-muted); }

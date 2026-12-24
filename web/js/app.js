@@ -1337,10 +1337,48 @@ async function refreshInspectorTab() {
             </div>
             <textarea class="insp-textarea" id="insp-editor" ${canWrite ? "" : "readonly"}>${escapeHtml(rData.content || "")}</textarea>
             ${rData.truncated ? `<span class="ctx-note" style="color:var(--amber);">Preview truncated at 120,000 characters.</span>` : ""}
-            ${canWrite ? `<button type="button" class="btn-primary-sm" id="insp-save-btn">Save Changes</button>` : `<span class="ctx-note">Read-only. Switch to Mode 4 (Builder) to edit.</span>`}
+            ${canWrite ? `<div class="code-header-actions"><button type="button" class="btn-ghost" id="insp-diff-btn" style="flex:1;justify-content:center;">Diff Preview</button><button type="button" class="btn-primary-sm" id="insp-save-btn" style="flex:1;">Save Changes</button></div><div id="insp-diff-box"></div>` : `<span class="ctx-note">Read-only. Switch to Mode 4 (Builder) to edit.</span>`}
           </div>`;
         $("insp-to-canvas")?.addEventListener("click", () => {
           openInCanvas($("insp-editor")?.value || rData.content || "", ext);
+        });
+        $("insp-diff-btn")?.addEventListener("click", async () => {
+          const box = $("insp-diff-box");
+          if (!box) return;
+          box.innerHTML = `<span class="ctx-note">Computing diff...</span>`;
+          const { ok: dOk, data: dData } = await fetchJson("/api/studio/diff", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ path: p, content: $("insp-editor").value }),
+          });
+          if (!dOk) {
+            box.innerHTML = `<span class="ctx-note" style="color:var(--danger);">${escapeHtml(dData.error || "Diff unavailable")}</span>`;
+            return;
+          }
+          if (!dData.has_changes) {
+            box.innerHTML = `<span class="ctx-note">No changes vs disk (git: ${escapeHtml(dData.git_state || "n/a")}).</span>`;
+            return;
+          }
+          const linesHtml = String(dData.diff || "")
+            .split("\n")
+            .map((ln) => {
+              const cls = ln.startsWith("+++") || ln.startsWith("---")
+                ? "diff-meta"
+                : ln.startsWith("@@")
+                ? "diff-hunk"
+                : ln.startsWith("+")
+                ? "diff-add"
+                : ln.startsWith("-")
+                ? "diff-del"
+                : "";
+              return `<div class="${cls}">${escapeHtml(ln || " ")}</div>`;
+            })
+            .join("");
+          box.innerHTML = `
+            <div class="diff-viewer">
+              <div class="diff-summary mono">+${dData.added} / -${dData.removed} · git: ${escapeHtml(dData.git_state || "n/a")}</div>
+              <div class="diff-lines mono">${linesHtml}</div>
+            </div>`;
         });
         $("insp-save-btn")?.addEventListener("click", async () => {
           const { ok: sOk, data: sData } = await fetchJson("/api/studio/save", {
@@ -1349,6 +1387,7 @@ async function refreshInspectorTab() {
             body: JSON.stringify({ path: p, content: $("insp-editor").value, overwrite: true }),
           });
           showToast(sOk ? "File saved" : sData.error || "Save failed", sOk ? "ok" : "error");
+          if (sOk && $("insp-diff-box")) $("insp-diff-box").innerHTML = "";
         });
       });
     });
