@@ -1,5 +1,5 @@
 """
-KAKU — Mode 4 & Mode 5 Project Studio & Safe File Tools
+KAKU — Mode 4 Builder Project Studio & Safe File Tools
 Empowers BTech CSE (AI/ML) project creation, file inspection, and safe local execution.
 """
 
@@ -22,17 +22,24 @@ _BLOCKED_SYSTEM_PREFIXES = (
     "c:\\programdata",
 )
 
-_SENSITIVE_PATH_PARTS = ("\\.ssh\\", "\\.aws\\", "\\.gnupg\\", "\\credentials\\")
-_SENSITIVE_FILENAMES = (".env", "id_rsa", "id_ed25519", "secrets.json", "service_account.json")
+_SENSITIVE_PATH_PARTS = ("\\.ssh\\", "\\.aws\\", "\\.gnupg\\", "\\credentials\\", "\\google\\chrome\\user data\\", "\\microsoft\\edge\\user data\\")
+_SENSITIVE_FILENAMES = (
+    ".env", "id_rsa", "id_ed25519", "secrets.json", "service_account.json",
+    "credentials.json", ".npmrc", ".pypirc", ".netrc", "login data", "cookies",
+)
 
 # Commands blocked in Auto-Pilot without explicit user override / potential data upload
 _DANGEROUS_CMD_PATTERNS = (
     re.compile(r"\brm\s+-[a-z]*r[a-z]*f|\brm\s+-[a-z]*f[a-z]*r", re.IGNORECASE),
     re.compile(r"\brmdir\s+/s|\brd\s+/s|\bdel\s+/s|\bformat(?:\.com)?\s+[a-z]:|\bdiskpart\b|\breg\s+(?:delete|add)\b", re.IGNORECASE),
-    re.compile(r"\b(?:shutdown|restart-computer|stop-computer)\b", re.IGNORECASE),
+    re.compile(r"\b(?:shutdown|restart-computer|stop-computer|vssadmin|bcdedit)\b", re.IGNORECASE),
     re.compile(r"\bpowershell\b.*(?:-enc\b|-encodedcommand\b)", re.IGNORECASE),
     re.compile(r"\bshutil\.rmtree\b|\bos\.system\s*\(", re.IGNORECASE),
-    re.compile(r"\b(?:certutil|bitsadmin|schtasks|net\s+user|icacls|takeown|cipher\s+/w)\b", re.IGNORECASE),
+    re.compile(
+        r"\b(?:certutil|certreq|bitsadmin|schtasks|net\s+user|icacls|takeown|cipher\s+/w|"
+        r"mshta|wmic|rundll32|regsvr32|cscript|wscript|msiexec|sc\s+(?:config|delete))\b",
+        re.IGNORECASE,
+    ),
 )
 _EXFIL_CMD_PATTERNS = (
     re.compile(r"\b(?:curl|wget|invoke-webrequest|invoke-restmethod|iwr|irm|scp|sftp|ftp|ssh|nc|netcat)\b", re.IGNORECASE),
@@ -343,7 +350,7 @@ class ProjectStudio:
     @classmethod
     def check_command_safety(cls, cmd: str) -> Tuple[str, str]:
         """
-        Classifies a shell command for Mode 5 Auto-Pilot:
+        Classifies a shell command for Mode 4 Builder Auto-Pilot:
           - ('blocked', reason): network exfiltration or destructive OS command
           - ('needs_permission', reason): package install or state-changing command
           - ('safe', ''): local read/test/run script

