@@ -11,6 +11,9 @@
 
 import { icon } from "./icons.js";
 import { escapeHtml, renderMarkdown } from "./markdown.js";
+import { createThreadsController } from "./threads.js";
+import { createModelPickerController } from "./model_picker.js";
+import { createInspectorController } from "./inspector.js";
 
 const MODE_GROUPS = [
   { label: "Modes", ids: [1, 2, 3, 4] },
@@ -41,13 +44,6 @@ const MODE_STARTERS = {
     ["Audit directory layout", "Safety-gated autonomous tasks"],
     ["Review & refactor my code", "Workspace read/write editing"],
   ],
-};
-
-const LANG_EXT = {
-  python: "py", py: "py", javascript: "js", js: "js", typescript: "ts", ts: "ts",
-  html: "html", htm: "html", svg: "svg", css: "css", json: "json", yaml: "yaml",
-  yml: "yml", java: "java", cpp: "cpp", c: "c", go: "go", rust: "rs", rs: "rs",
-  sql: "sql", bash: "sh", sh: "sh", markdown: "md", md: "md", xml: "xml",
 };
 
 const SLASH_COMMANDS = [
@@ -405,124 +401,19 @@ async function speakText(text) {
 }
 
 /* ============================================================================
-   Sessions & Threads
+   Modular Controllers (Threads, Model Picker, Inspector & Canvas)
    ============================================================================ */
-async function loadSessions() {
-  const { ok, data } = await fetchJson("/api/sessions");
-  if (!ok) return;
-  state.sessions = data.sessions || [];
-  state.activeSessionId = data.active_session_id || state.activeSessionId;
-  renderThreads();
-}
-
-function renderThreads() {
-  const el = $("thread-list");
-  if (!el) return;
-  const q = (state.threadFilter || "").trim().toLowerCase();
-  const visible = q ? state.sessions.filter((s) => String(s.title || "").toLowerCase().includes(q)) : state.sessions;
-  if (!visible.length) {
-    el.innerHTML = `<div class="ctx-note" style="padding:4px 8px;">${q ? "No matching threads" : "No saved chats yet"}</div>`;
-    return;
-  }
-  el.innerHTML = visible
-    .map(
-      (s) => `
-      <div class="thread-row ${s.session_id === state.activeSessionId ? "active" : ""} ${s.pinned ? "pinned" : ""}" data-sid="${escapeHtml(s.session_id)}" title="Click to open · Double-click to rename">
-        ${icon(s.pinned ? "pin" : "message", 12)}
-        <span class="thread-title">${escapeHtml(s.title)}</span>
-        <button type="button" class="thread-pin-btn ${s.pinned ? "is-pinned" : ""}" data-pin-sid="${escapeHtml(s.session_id)}" title="${s.pinned ? "Unpin" : "Pin"} thread">${icon("pin", 11)}</button>
-        <button type="button" class="thread-del-btn" data-del-sid="${escapeHtml(s.session_id)}" title="Delete thread">${icon("close", 11)}</button>
-      </div>`
-    )
-    .join("");
-
-  el.querySelectorAll(".thread-row").forEach((row) => {
-    const sid = row.getAttribute("data-sid");
-    row.addEventListener("click", (e) => {
-      if (e.target.closest("[data-del-sid]") || e.target.closest("[data-pin-sid]")) return;
-      openSession(sid);
-    });
-    row.addEventListener("dblclick", async () => {
-      const current = state.sessions.find((s) => s.session_id === sid)?.title || "";
-      const next = prompt("Rename conversation:", current);
-      if (next && next.trim()) {
-        await fetchJson(`/api/sessions/${encodeURIComponent(sid)}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ title: next.trim() }),
-        });
-        loadSessions();
-      }
-    });
+const { loadSessions, renderThreads, startNewChat, openSession, exportActiveSession } =
+  createThreadsController({
+    $,
+    state,
+    fetchJson,
+    showToast,
+    updateEmptyState,
+    appendUserMessage,
+    appendAssistantMessage,
+    scrollChatBottom,
   });
-
-  el.querySelectorAll("[data-pin-sid]").forEach((btn) => {
-    btn.addEventListener("click", async (e) => {
-      e.stopPropagation();
-      const sid = btn.getAttribute("data-pin-sid");
-      const { ok, data } = await fetchJson(`/api/sessions/${encodeURIComponent(sid)}/pin`, { method: "POST" });
-      if (ok && data.sessions) {
-        state.sessions = data.sessions;
-        renderThreads();
-      }
-    });
-  });
-
-  el.querySelectorAll("[data-del-sid]").forEach((btn) => {
-    btn.addEventListener("click", async (e) => {
-      e.stopPropagation();
-      const sid = btn.getAttribute("data-del-sid");
-      const { ok, data } = await fetchJson(`/api/sessions/${encodeURIComponent(sid)}`, { method: "DELETE" });
-      if (ok) {
-        state.sessions = data.sessions || [];
-        state.activeSessionId = data.active_session_id;
-        if (sid === state.activeSessionId || !$("chat-container").children.length) {
-          $("chat-container").innerHTML = "";
-          updateEmptyState();
-        }
-        renderThreads();
-      }
-    });
-  });
-}
-
-async function startNewChat() {
-  const { ok, data } = await fetchJson("/api/sessions/new", { method: "POST" });
-  if (!ok) return;
-  state.sessions = data.sessions || [];
-  state.activeSessionId = data.session_id;
-  $("chat-container").innerHTML = "";
-  updateEmptyState();
-  renderThreads();
-  showToast("Started new conversation", "ok");
-  $("composer-input")?.focus();
-}
-
-async function openSession(sessionId) {
-  const { ok, data } = await fetchJson(`/api/sessions/${encodeURIComponent(sessionId)}`);
-  if (!ok) return showToast(data.error || "Could not load thread", "error");
-  state.activeSessionId = sessionId;
-  state.lastUserPrompt = "";
-  const feed = $("chat-container");
-  feed.innerHTML = "";
-  (data.messages || []).forEach((m) => {
-    if (m.role === "user") {
-      state.lastUserPrompt = m.content;
-      appendUserMessage(m.content);
-    } else {
-      appendAssistantMessage(m.content, { fromHistory: true });
-    }
-  });
-  updateEmptyState();
-  renderThreads();
-  scrollChatBottom(true);
-}
-
-function exportActiveSession() {
-  const sid = state.activeSessionId;
-  if (!sid) return showToast("No active session to export", "error");
-  window.open(`/api/sessions/${encodeURIComponent(sid)}/export`, "_blank");
-}
 
 /* ============================================================================
    Mode Rail, Top Bar & Context Bars
@@ -644,128 +535,15 @@ async function loadModes() {
   }
 }
 
-async function loadModels() {
-  const { ok, data } = await fetchJson("/api/models");
-  if (ok) {
-    state.chatModels = data.chat_models || [];
-    state.backgroundModels = data.background_models || [];
-  }
-}
-
-function closeModelPopover() {
-  state.modelPopoverOpen = false;
-  $("model-popover")?.classList.add("hidden");
-  $("engine-pill")?.setAttribute("aria-expanded", "false");
-  $("engine-pill")?.classList.remove("open");
-}
-
-async function openModelPopover(modeId = null) {
-  state.modelPopoverModeId = modeId || state.activeMode?.id || 1;
-  state.modelPopoverOpen = true;
-  $("engine-pill")?.setAttribute("aria-expanded", "true");
-  $("engine-pill")?.classList.add("open");
-  $("model-popover")?.classList.remove("hidden");
-  renderModelPopover();
-  if (!state.chatModels.length) {
-    await loadModels();
-    if (state.modelPopoverOpen) renderModelPopover();
-  }
-}
-
-async function chooseModeModel(modeId, modelName) {
-  const { ok, data } = await fetchJson("/api/modes/model", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ mode: modeId, model: modelName }),
+const { loadModels, closeModelPopover, openModelPopover } =
+  createModelPickerController({
+    $,
+    state,
+    fetchJson,
+    showToast,
+    renderModeRail,
+    updateActiveModeUI,
   });
-  if (!ok) return showToast(data.error || "Could not switch model", "error");
-  state.modes = data.modes || state.modes;
-  if (data.active_mode) updateActiveModeUI(data.active_mode);
-  else renderModeRail();
-  renderModelPopover();
-  const label = modelName ? `${data.effective_model}` : `default (${data.effective_model})`;
-  showToast(`Mode ${modeId} set to ${label}`, "ok");
-}
-
-function renderModelPopover() {
-  const pop = $("model-popover");
-  if (!pop) return;
-  const targetMode = state.modes.find((m) => m.id === state.modelPopoverModeId) || state.activeMode || state.modes[0];
-  if (!targetMode) return;
-  const effective = targetMode.effective_model || targetMode.primary_model;
-  const isOverridden = Boolean(targetMode.model_override && targetMode.model_override !== targetMode.primary_model);
-
-  const modeTabs = state.modes
-    .map(
-      (m) => `<button type="button" class="mp-mode-tab ${m.id === targetMode.id ? "active" : ""}" data-mp-mode="${m.id}">M${m.id} · ${escapeHtml(m.short_name)}</button>`
-    )
-    .join("");
-
-  const cards = state.chatModels.length
-    ? state.chatModels
-        .map((mdl) => {
-          const isSelected = mdl.name === effective;
-          const isDefault = mdl.name === targetMode.primary_model;
-          const tags = (mdl.tags || [])
-            .map((t) => `<span class="mp-tag">${escapeHtml(t)}</span>`)
-            .join("");
-          return `
-            <button type="button" class="mp-card ${isSelected ? "selected" : ""}" data-mp-model="${escapeHtml(mdl.name)}">
-              <div class="mp-card-top">
-                <div class="mp-card-title-row">
-                  <span class="mp-label">${escapeHtml(mdl.label || mdl.name)}</span>
-                  ${isSelected ? `<span class="mp-badge active">Active</span>` : ""}
-                  ${isDefault ? `<span class="mp-badge">Default</span>` : ""}
-                </div>
-                <span class="mp-size mono">${escapeHtml(mdl.size_hint || "")}</span>
-              </div>
-              <div class="mp-code mono">${escapeHtml(mdl.name)}</div>
-              <div class="mp-tags">${tags}</div>
-              <p class="mp-desc"><strong>Abilities:</strong> ${escapeHtml(mdl.abilities || "")}</p>
-              <p class="mp-desc"><strong>How it helps:</strong> ${escapeHtml(mdl.how_it_helps || "")}</p>
-            </button>`;
-        })
-        .join("")
-    : `<div class="ctx-note" style="padding:12px;">Loading installed Ollama models...</div>`;
-
-  const bgHtml = state.backgroundModels
-    .map(
-      (bg) => `
-      <div class="mp-bg-note">
-        <div class="mp-card-top">
-          <span class="mp-bg-title">${escapeHtml(bg.label || bg.name)} <span class="mono" style="opacity:.7">(${escapeHtml(bg.size_hint || "")})</span></span>
-          <span class="mp-tag">Always-on BG</span>
-        </div>
-        <p class="mp-desc">${escapeHtml(bg.how_it_helps || bg.abilities || "")}</p>
-      </div>`
-    )
-    .join("");
-
-  pop.innerHTML = `
-    <div class="mp-header">
-      <div>
-        <div class="mp-title">Choose Model · ${escapeHtml(targetMode.short_name)}</div>
-        <div class="mp-sub">Pick any local model for Mode ${targetMode.id} (saved automatically)</div>
-      </div>
-      ${isOverridden ? `<button type="button" class="btn-ghost" id="mp-reset-btn" style="height:25px;padding:0 8px;">Reset default</button>` : ""}
-      <button type="button" class="btn-icon" id="mp-close-btn" title="Close" style="width:25px;height:25px;">${icon("close", 12)}</button>
-    </div>
-    <div class="mp-mode-tabs">${modeTabs}</div>
-    <div class="mp-list">${cards}</div>
-    ${bgHtml}`;
-
-  $("mp-close-btn")?.addEventListener("click", closeModelPopover);
-  $("mp-reset-btn")?.addEventListener("click", () => chooseModeModel(targetMode.id, ""));
-  pop.querySelectorAll("[data-mp-mode]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.modelPopoverModeId = Number(btn.getAttribute("data-mp-mode"));
-      renderModelPopover();
-    });
-  });
-  pop.querySelectorAll("[data-mp-model]").forEach((btn) => {
-    btn.addEventListener("click", () => chooseModeModel(targetMode.id, btn.getAttribute("data-mp-model")));
-  });
-}
 
 async function selectMode(modeId) {
   const { ok, data } = await fetchJson("/api/modes/select", {
@@ -1122,372 +900,18 @@ function clearStagedMedia() {
   }
 }
 
-/* ============================================================================
-   Live Canvas Artifacts + Inspector Drawer
-   ============================================================================ */
-function openInCanvas(code, lang = "html") {
-  state.canvas = {
-    lang,
-    code,
-    view: ["html", "htm", "svg"].includes(lang) ? "preview" : "source",
-  };
-  $("inspector").classList.add("wide");
-  toggleInspector(true);
-  switchInspectorTab("canvas");
-}
-
-function toggleInspector(force = null) {
-  state.inspectorOpen = force === null ? !state.inspectorOpen : force;
-  $("inspector").classList.toggle("collapsed", !state.inspectorOpen);
-  $("inspector-toggle-btn").classList.toggle("active", state.inspectorOpen);
-  if (!state.inspectorOpen) $("inspector").classList.remove("wide");
-  try { localStorage.setItem("kaku_inspector_open", state.inspectorOpen ? "1" : "0"); } catch {}
-  if (state.inspectorOpen) refreshInspectorTab();
-}
-
-function switchInspectorTab(tab) {
-  state.inspectorTab = tab;
-  $("inspector").classList.toggle("wide", tab === "canvas" && Boolean(state.canvas.code));
-  try { localStorage.setItem("kaku_inspector_tab", tab); } catch {}
-  document.querySelectorAll(".insp-tab").forEach((el) => el.classList.toggle("active", el.getAttribute("data-tab") === tab));
-  refreshInspectorTab();
-}
-
-async function refreshInspectorTab() {
-  const body = $("inspector-body");
-  if (!body) return;
-  const tab = state.inspectorTab;
-
-  if (tab === "canvas") {
-    const canPreview = ["html", "htm", "svg"].includes(state.canvas.lang);
-    const hasCode = Boolean(state.canvas.code);
-    body.innerHTML = `
-      <div class="insp-card">
-        <div class="canvas-toolbar">
-          <span class="ctx-tag cyan">${escapeHtml(state.canvas.lang || "artifact")}</span>
-          <div class="code-header-actions">
-            ${canPreview ? `<button type="button" class="btn-ghost" id="cv-toggle-view" style="height:25px;padding:0 8px;">${icon("eye", 12)}<span>${state.canvas.view === "preview" ? "Source" : "Preview"}</span></button>` : ""}
-            <button type="button" class="btn-ghost" id="cv-copy" style="height:25px;padding:0 8px;">${icon("copy", 12)}<span>Copy</span></button>
-            <button type="button" class="btn-ghost" id="cv-download" style="height:25px;padding:0 8px;">${icon("download", 12)}<span>Save</span></button>
-            ${hasCode ? `<button type="button" class="btn-ghost" id="cv-clear" style="height:25px;padding:0 8px;" title="Clear canvas">${icon("trash", 12)}</button>` : ""}
-          </div>
-        </div>
-        ${
-          !hasCode
-            ? `<p class="ctx-note" style="margin:10px 0;">Click <strong>Canvas</strong> on any code block in chat to edit, download, or live-preview HTML/SVG artifacts here.</p>`
-            : state.canvas.view === "preview" && canPreview
-            ? `<iframe class="canvas-preview-frame" id="cv-iframe" sandbox="allow-scripts" title="Artifact live preview"></iframe>`
-            : `<textarea class="insp-textarea canvas-editor" id="cv-editor">${escapeHtml(state.canvas.code)}</textarea>`
-        }
-      </div>`;
-    const iframe = $("cv-iframe");
-    if (iframe) iframe.srcdoc = state.canvas.code;
-    $("cv-editor")?.addEventListener("input", (e) => { state.canvas.code = e.target.value; });
-    $("cv-toggle-view")?.addEventListener("click", () => {
-      state.canvas.view = state.canvas.view === "preview" ? "source" : "preview";
-      refreshInspectorTab();
-    });
-    $("cv-copy")?.addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(state.canvas.code || "");
-        showToast("Copied Canvas content", "ok");
-      } catch {
-        showToast("Clipboard unavailable", "error");
-      }
-    });
-    $("cv-download")?.addEventListener("click", () => {
-      const ext = LANG_EXT[state.canvas.lang] || "txt";
-      const blob = new Blob([state.canvas.code || ""], { type: "text/plain" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `kaku-artifact.${ext}`;
-      a.click();
-      URL.revokeObjectURL(url);
-    });
-    $("cv-clear")?.addEventListener("click", () => {
-      state.canvas.code = "";
-      state.canvas.view = "source";
-      $("inspector").classList.remove("wide");
-      refreshInspectorTab();
-    });
-    return;
-  }
-
-  if (tab === "vitals") {
-    body.innerHTML = `<div class="insp-card"><span class="ctx-note">Scanning internal organs...</span></div>`;
-    const { ok, data } = await fetchJson("/api/vitals");
-    if (!ok) {
-      body.innerHTML = `<div class="insp-card"><span class="ctx-note">Vitals unavailable.</span></div>`;
-      return;
-    }
-    updateVitalsChip(data.score);
-    const o = data.organs || {};
-    const gpuStr = o.gpu?.available ? `${o.gpu.used_mb}/${o.gpu.total_mb} MB (${o.gpu.used_pct}%)` : "CPU fallback";
-    const tone = data.score >= 80 ? "var(--emerald)" : data.score >= 50 ? "var(--amber)" : "var(--danger)";
-    body.innerHTML = `
-      <div class="insp-card">
-        <div class="insp-row"><span class="insp-field-label">Health Score</span><span class="mono" style="font-size:16px;font-weight:700;color:${tone};">${data.score}% · ${escapeHtml(data.status)}</span></div>
-        ${(data.issues || []).length ? `<div class="ctx-note" style="color:var(--amber);">${data.issues.map((x) => `• ${escapeHtml(x)}`).join("<br/>")}</div>` : `<span class="ctx-note">All internal organs nominal.</span>`}
-      </div>
-      <div class="insp-card">
-        <div class="insp-row"><span class="insp-field-label">Brain (LLM)</span><span class="mono" style="font-size:10.5px;">${o.brain?.ok ? "OK" : "DOWN"} · ${escapeHtml(o.brain?.circuit_breaker || "closed")}</span></div>
-        <div class="insp-row"><span class="insp-field-label">GPU VRAM</span><span class="mono" style="font-size:10.5px;">${escapeHtml(gpuStr)}</span></div>
-        <div class="insp-row"><span class="insp-field-label">Ears / STT</span><span class="mono" style="font-size:10.5px;">${escapeHtml(o.ears?.stt_device || "standby")} · ${o.ears?.audio_nodes ?? 0} node</span></div>
-        <div class="insp-row"><span class="insp-field-label">Watchdog</span><span class="mono" style="font-size:10.5px;">${o.ears?.watchdog_recoveries ?? 0} recoveries</span></div>
-        <div class="insp-row"><span class="insp-field-label">Voice (TTS)</span><span class="mono" style="font-size:10.5px;">${o.voice?.ok ? "READY" : "MISSING"} · WASAPI</span></div>
-        <div class="insp-row"><span class="insp-field-label">Memory (DB)</span><span class="mono" style="font-size:10.5px;">${escapeHtml(o.memory?.integrity || "?")} · ${escapeHtml(o.memory?.journal_mode || "")}</span></div>
-        <div class="insp-row"><span class="insp-field-label">Free RAM</span><span class="mono" style="font-size:10.5px;">${o.resources?.ram_free_gb ?? "—"} GB</span></div>
-        <div class="insp-row"><span class="insp-field-label">Disk Free</span><span class="mono" style="font-size:10.5px;">${o.resources?.disk_free_gb ?? 0} GB</span></div>
-      </div>
-      <button type="button" class="btn-primary-sm" id="vitals-heal-btn">Run Self-Heal &amp; Backup</button>
-      <div id="vitals-heal-log" class="ctx-note"></div>`;
-    $("vitals-heal-btn")?.addEventListener("click", async () => {
-      const btn = $("vitals-heal-btn");
-      btn.disabled = true;
-      btn.textContent = "Healing...";
-      const { ok: hOk, data: hData } = await fetchJson("/api/vitals/heal", { method: "POST" });
-      btn.disabled = false;
-      btn.textContent = "Run Self-Heal & Backup";
-      showToast(hOk ? "Self-heal complete" : "Self-heal warning", hOk ? "ok" : "error");
-      const logEl = $("vitals-heal-log");
-      if (logEl) logEl.innerHTML = (hData.actions || []).map((a) => `✓ ${escapeHtml(a)}`).join("<br/>");
-      refreshTelemetry();
-      refreshVitalsChip();
-    });
-    return;
-  }
-
-  if (tab === "apps") {
-    body.innerHTML = `<div class="insp-card"><span class="insp-field-label">Running Windows</span><span class="ctx-note">Querying workstation...</span></div>`;
-    const { ok, data } = await fetchJson("/api/tools/apps");
-    if (!ok) {
-      body.innerHTML = `<div class="insp-card"><span class="insp-field-label">Locked</span><span class="ctx-note">${escapeHtml(data.error || "Switch to Mode 2+ to inspect apps.")}</span></div>`;
-      return;
-    }
-    const list = (data.running || []).slice(0, 20);
-    body.innerHTML = `
-      <div class="insp-card"><div class="insp-row"><span class="insp-field-label">Indexed Applications</span><span class="mono">${data.indexed_count || 0}</span></div></div>
-      <div class="insp-list">${list.length ? list.map((a) => `<div class="insp-item"><span class="insp-item-name">${icon("cpu", 13)}<span>${escapeHtml(a.name)}</span></span></div>`).join("") : `<span class="ctx-note">No visible application windows.</span>`}</div>`;
-    return;
-  }
-
-  if (tab === "files") {
-    body.innerHTML = `<div class="insp-card"><span class="ctx-note">Loading workspace...</span></div>`;
-    const queryPath = state.currentFilesDir ? `?path=${encodeURIComponent(state.currentFilesDir)}` : "";
-    const { ok, data } = await fetchJson(`/api/studio/files${queryPath}`);
-    if (!ok) {
-      body.innerHTML = `<div class="insp-card"><span class="insp-field-label">Locked</span><span class="ctx-note">${escapeHtml(data.error || "Switch to Mode 2+ for file access.")}</span></div>`;
-      return;
-    }
-    const entries = data.entries || [];
-    const curDir = data.path || "";
-    const canWrite = Boolean(state.activeMode?.allow_file_write);
-    body.innerHTML = `
-      <div class="insp-card">
-        <div class="insp-row">
-          <span class="insp-field-label">Files (${entries.length})</span>
-          <div class="code-header-actions">
-            ${data.parent ? `<button type="button" class="btn-ghost" id="insp-up-dir" style="height:24px;padding:0 7px;" title="Parent folder">↑ Up</button>` : ""}
-            ${canWrite ? `<button type="button" class="btn-ghost" id="insp-new-file" style="height:24px;padding:0 7px;" title="Create new file">+ File</button>` : ""}
-            <button type="button" class="btn-ghost" id="insp-refresh-files" style="height:24px;padding:0 7px;" title="Refresh">${icon("refresh", 12)}</button>
-          </div>
-        </div>
-        <span class="mono" style="font-size:10px;color:var(--text-muted);word-break:break-all;">${escapeHtml(curDir)}</span>
-      </div>
-      <div class="insp-list">${entries.length ? entries.map((e) => `<button type="button" class="insp-item" data-file-path="${escapeHtml(e.path)}" data-is-dir="${e.is_dir}"><span class="insp-item-name">${icon(e.is_dir ? "folder" : "file", 13)}<span>${escapeHtml(e.name)}</span></span><span class="mono" style="font-size:10px;color:var(--text-muted);">${e.is_dir ? "DIR" : `${e.size_kb} KB`}</span></button>`).join("") : `<span class="ctx-note">Directory is empty.</span>`}</div>
-      <div id="insp-file-preview"></div>`;
-
-    $("insp-refresh-files")?.addEventListener("click", refreshInspectorTab);
-    $("insp-up-dir")?.addEventListener("click", () => {
-      state.currentFilesDir = data.parent || "";
-      refreshInspectorTab();
-    });
-    $("insp-new-file")?.addEventListener("click", async () => {
-      const fname = prompt("New file name (inside current folder):", "notes.md");
-      if (!fname || !fname.trim()) return;
-      const sep = curDir.includes("\\") ? "\\" : "/";
-      const fullPath = `${curDir.replace(/[\\/]+$/, "")}${sep}${fname.trim()}`;
-      const { ok: sOk, data: sData } = await fetchJson("/api/studio/save", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: fullPath, content: "", overwrite: false }),
-      });
-      if (!sOk) return showToast(sData.error || sData.message || "Could not create file", "error");
-      showToast(`Created ${fname.trim()}`, "ok");
-      refreshInspectorTab();
-    });
-    body.querySelectorAll("[data-file-path]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const p = btn.getAttribute("data-file-path");
-        if (btn.getAttribute("data-is-dir") === "true") {
-          state.currentFilesDir = p;
-          refreshInspectorTab();
-          return;
-        }
-        const { ok: rOk, data: rData } = await fetchJson(`/api/studio/read?path=${encodeURIComponent(p)}`);
-        if (!rOk) return showToast(rData.error || "Cannot read file", "error");
-        const baseName = p.split(/[\\/]/).pop() || "file.txt";
-        const ext = (baseName.split(".").pop() || "text").toLowerCase();
-        $("insp-file-preview").innerHTML = `
-          <div class="insp-card">
-            <div class="insp-row">
-              <span class="insp-field-label">${escapeHtml(baseName)}</span>
-              <button type="button" class="btn-ghost" id="insp-to-canvas" style="height:24px;padding:0 8px;">${icon("eye", 12)}<span>Canvas</span></button>
-            </div>
-            <textarea class="insp-textarea" id="insp-editor" ${canWrite ? "" : "readonly"}>${escapeHtml(rData.content || "")}</textarea>
-            ${rData.truncated ? `<span class="ctx-note" style="color:var(--amber);">Preview truncated at 120,000 characters.</span>` : ""}
-            ${canWrite ? `<div class="code-header-actions"><button type="button" class="btn-ghost" id="insp-diff-btn" style="flex:1;justify-content:center;">Diff Preview</button><button type="button" class="btn-primary-sm" id="insp-save-btn" style="flex:1;">Save Changes</button></div><div id="insp-diff-box"></div>` : `<span class="ctx-note">Read-only. Switch to Mode 4 (Builder) to edit.</span>`}
-          </div>`;
-        $("insp-to-canvas")?.addEventListener("click", () => {
-          openInCanvas($("insp-editor")?.value || rData.content || "", ext);
-        });
-        $("insp-diff-btn")?.addEventListener("click", async () => {
-          const box = $("insp-diff-box");
-          if (!box) return;
-          box.innerHTML = `<span class="ctx-note">Computing diff...</span>`;
-          const { ok: dOk, data: dData } = await fetchJson("/api/studio/diff", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ path: p, content: $("insp-editor").value }),
-          });
-          if (!dOk) {
-            box.innerHTML = `<span class="ctx-note" style="color:var(--danger);">${escapeHtml(dData.error || "Diff unavailable")}</span>`;
-            return;
-          }
-          if (!dData.has_changes) {
-            box.innerHTML = `<span class="ctx-note">No changes vs disk (git: ${escapeHtml(dData.git_state || "n/a")}).</span>`;
-            return;
-          }
-          const linesHtml = String(dData.diff || "")
-            .split("\n")
-            .map((ln) => {
-              const cls = ln.startsWith("+++") || ln.startsWith("---")
-                ? "diff-meta"
-                : ln.startsWith("@@")
-                ? "diff-hunk"
-                : ln.startsWith("+")
-                ? "diff-add"
-                : ln.startsWith("-")
-                ? "diff-del"
-                : "";
-              return `<div class="${cls}">${escapeHtml(ln || " ")}</div>`;
-            })
-            .join("");
-          box.innerHTML = `
-            <div class="diff-viewer">
-              <div class="diff-summary mono">+${dData.added} / -${dData.removed} · git: ${escapeHtml(dData.git_state || "n/a")}</div>
-              <div class="diff-lines mono">${linesHtml}</div>
-            </div>`;
-        });
-        $("insp-save-btn")?.addEventListener("click", async () => {
-          const { ok: sOk, data: sData } = await fetchJson("/api/studio/save", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ path: p, content: $("insp-editor").value, overwrite: true }),
-          });
-          showToast(sOk ? "File saved" : sData.error || "Save failed", sOk ? "ok" : "error");
-          if (sOk && $("insp-diff-box")) $("insp-diff-box").innerHTML = "";
-        });
-      });
-    });
-    return;
-  }
-
-  if (tab === "scaffold") {
-    const canWrite = Boolean(state.activeMode?.allow_file_write);
-    body.innerHTML = `
-      <div class="insp-card">
-        <span class="insp-field-label">Scaffold Project</span>
-        <input type="text" class="insp-input" id="scaf-name" placeholder="e.g. vision_classifier" />
-        <select class="insp-select" id="scaf-tpl">
-          <option value="ml_pipeline">ML Pipeline</option>
-          <option value="pytorch_dl">PyTorch Deep Learning</option>
-          <option value="fastapi_ai">FastAPI AI Service</option>
-          <option value="dsa_practice">DSA Practice</option>
-          <option value="python">Python Package</option>
-        </select>
-        <button type="button" class="btn-primary-sm" id="scaf-go" ${canWrite ? "" : "disabled"}>Create Template</button>
-        ${canWrite ? "" : `<span class="ctx-note">Switch to Mode 4 (Builder) to scaffold projects.</span>`}
-      </div>`;
-    $("scaf-go")?.addEventListener("click", async () => {
-      const name = $("scaf-name").value.trim();
-      if (!name) return showToast("Enter a project name", "error");
-      const { ok, data } = await fetchJson("/api/studio/scaffold", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, template: $("scaf-tpl").value }),
-      });
-      showToast(ok ? "Project scaffolded" : data.error || "Scaffold failed", ok ? "ok" : "error");
-      if (ok) appendSystemEvent(data.message || `Created ${name}`);
-    });
-    return;
-  }
-
-  const mem = state.status?.memory_stats || {};
-  const factsRes = await fetchJson("/api/memory/facts").catch(() => ({ ok: false, data: { facts: [] } }));
-  const facts = (factsRes.ok && factsRes.data?.facts) || [];
-  body.innerHTML = `
-    <div class="insp-card">
-      <div class="insp-row"><span class="insp-field-label">Embed Model</span><span class="mono" style="font-size:10.5px;">${escapeHtml(state.status?.embedding_model || "nomic-embed-text:v1.5")}</span></div>
-      <div class="insp-row"><span class="insp-field-label">Stored Vectors</span><span class="mono">${mem.semantic_vectors ?? 0}</span></div>
-      <div class="insp-row"><span class="insp-field-label">Messages</span><span class="mono">${mem.total_messages ?? 0}</span></div>
-      <div class="insp-row"><span class="insp-field-label">Sessions</span><span class="mono">${mem.total_sessions ?? 0}</span></div>
-    </div>
-    <div class="insp-card">
-      <span class="insp-field-label">Saved Memories (${facts.length})</span>
-      <div class="insp-list" id="mem-facts-list">
-        ${
-          facts.length
-            ? facts
-                .map(
-                  (f) => `<div class="insp-item"><span class="insp-item-name" style="flex-direction:column;align-items:flex-start;gap:1px;"><span class="mono" style="font-size:9.5px;color:var(--accent);">${escapeHtml(f.key)}</span><span style="font-size:11.5px;white-space:normal;">${escapeHtml(f.value)}</span></span><button type="button" class="thread-del-btn" style="opacity:0.85;" data-del-fact="${escapeHtml(f.key)}" title="Forget">${icon("close", 11)}</button></div>`
-                )
-                .join("")
-            : `<span class="ctx-note">No saved facts yet. Say "remember that ..." in chat or add one below.</span>`
-        }
-      </div>
-      <input type="text" class="insp-input" id="fact-key" placeholder="Label (e.g. goal, major)" />
-      <input type="text" class="insp-input" id="fact-val" placeholder="What KAKU should remember..." />
-      <button type="button" class="btn-primary-sm" id="fact-add-btn">Save Memory</button>
-    </div>
-    <div class="insp-card">
-      <span class="insp-field-label">Index Local Notes</span>
-      <input type="text" class="insp-input" id="rag-path" placeholder="Optional path (defaults to projects)" />
-      <button type="button" class="btn-primary-sm" id="rag-index-btn">Run Semantic Indexing</button>
-    </div>`;
-  $("fact-add-btn")?.addEventListener("click", async () => {
-    const key = $("fact-key").value.trim();
-    const value = $("fact-val").value.trim();
-    if (!key || !value) return showToast("Enter both label and memory text", "error");
-    const { ok, data } = await fetchJson("/api/memory/facts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ key, value }),
-    });
-    showToast(ok ? "Memory saved" : data.error || "Could not save memory", ok ? "ok" : "error");
-    if (ok) refreshInspectorTab();
+const { openInCanvas, toggleInspector, switchInspectorTab, refreshInspectorTab } =
+  createInspectorController({
+    $,
+    state,
+    fetchJson,
+    showToast,
+    updateVitalsChip,
+    refreshTelemetry,
+    refreshVitalsChip,
+    refreshStatus,
+    appendSystemEvent,
   });
-  body.querySelectorAll("[data-del-fact]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const k = btn.getAttribute("data-del-fact");
-      const { ok } = await fetchJson(`/api/memory/facts/${encodeURIComponent(k)}`, { method: "DELETE" });
-      if (ok) {
-        showToast(`Forgot ${k}`, "ok");
-        refreshInspectorTab();
-      }
-    });
-  });
-  $("rag-index-btn")?.addEventListener("click", async () => {
-    const { ok, data } = await fetchJson("/api/memory/index", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path: $("rag-path").value.trim() }),
-    });
-    showToast(ok ? `Indexed ${data.indexed_chunks} chunks` : data.error || "Indexing failed", ok ? "ok" : "error");
-    refreshStatus();
-  });
-}
 
 async function clearChat() {
   await fetchJson("/api/chat/clear", { method: "POST" });

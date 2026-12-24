@@ -51,9 +51,8 @@ class TestBridgeAPI(unittest.TestCase):
 
         for css in ("tokens.css", "layout.css", "components.css", "markdown.css"):
             self.assertEqual(self.client.get(f"/static/css/{css}").status_code, 200)
-        self.assertEqual(self.client.get("/static/js/icons.js").status_code, 200)
-        self.assertEqual(self.client.get("/static/js/markdown.js").status_code, 200)
-        self.assertEqual(self.client.get("/static/js/app.js").status_code, 200)
+        for js in ("icons.js", "markdown.js", "threads.js", "model_picker.js", "inspector.js", "app.js"):
+            self.assertEqual(self.client.get(f"/static/js/{js}").status_code, 200)
 
     def test_health_and_modes_endpoints(self):
         h = self.client.get("/health")
