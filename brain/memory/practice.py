@@ -98,6 +98,22 @@ class PracticeStore:
             cursor.execute(
                 "CREATE INDEX IF NOT EXISTS idx_dsa_topic ON dsa_logs(topic)"
             )
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS interview_history (
+                    id TEXT PRIMARY KEY,
+                    topic TEXT NOT NULL,
+                    difficulty TEXT NOT NULL,
+                    question TEXT NOT NULL,
+                    answer TEXT DEFAULT '',
+                    feedback TEXT DEFAULT '',
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_interview_topic ON interview_history(topic)"
+            )
             conn.commit()
 
     def log_quiz_attempt(self, topic: str, question: str, outcome: str) -> Dict[str, object]:
@@ -275,3 +291,85 @@ class PracticeStore:
                 f"- {it['topic']} [{it['source']}]: missed {it['missed']}/{it['attempts']} (last: {str(it['last_at'])[:10]})"
             )
         return "\n".join(lines)
+
+    # ── Mock Interview History (repeat tracking) ──────────────────────────
+
+    def log_interview(
+        self,
+        topic: str,
+        difficulty: str,
+        question: str,
+        answer: str = "",
+        feedback: str = "",
+    ) -> Dict[str, object]:
+        clean_topic = (topic or "ml systems").strip()[:80] or "ml systems"
+        clean_diff = (difficulty or "medium").strip().lower()
+        if clean_diff not in VALID_DSA_DIFFICULTIES:
+            clean_diff = "medium"
+        clean_q = (question or "").strip()[:800]
+        if not clean_q:
+            raise ValueError("Interview question is required.")
+        iid = str(uuid.uuid4())[:8]
+        with self.memory._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "INSERT INTO interview_history (id, topic, difficulty, question, answer, feedback) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (iid, clean_topic, clean_diff, clean_q, (answer or "").strip()[:4000], (feedback or "").strip()[:4000]),
+            )
+            conn.commit()
+            cursor.execute(
+                "SELECT id, topic, difficulty, question, answer, feedback, created_at "
+                "FROM interview_history WHERE id = ?",
+                (iid,),
+            )
+            row = cursor.fetchone()
+        return {
+            "id": row[0],
+            "topic": row[1],
+            "difficulty": row[2],
+            "question": row[3],
+            "answer": row[4],
+            "feedback": row[5],
+            "created_at": row[6],
+        }
+
+    def recent_interview_questions(self, topic: str, limit: int = 12) -> List[str]:
+        with self.memory._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT question FROM interview_history WHERE LOWER(topic) = LOWER(?) "
+                "ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                ((topic or "").strip(), max(1, min(30, int(limit)))),
+            )
+            return [str(r[0]) for r in cursor.fetchall()]
+
+    def list_interviews(self, limit: int = 30) -> List[Dict[str, object]]:
+        with self.memory._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT id, topic, difficulty, question, answer, feedback, created_at "
+                "FROM interview_history ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                (max(1, min(100, int(limit))),),
+            )
+            rows = cursor.fetchall()
+        return [
+            {
+                "id": r[0],
+                "topic": r[1],
+                "difficulty": r[2],
+                "question": r[3],
+                "answer": r[4],
+                "feedback": r[5],
+                "created_at": r[6],
+            }
+            for r in rows
+        ]
+
+    def delete_interview(self, interview_id: str) -> bool:
+        with self.memory._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM interview_history WHERE id = ?", (interview_id,))
+            deleted = int(cursor.rowcount or 0) > 0
+            conn.commit()
+        return deleted

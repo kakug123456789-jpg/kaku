@@ -35,6 +35,18 @@ class PaperSummarizeRequest(BaseModel):
     source: str = Field(..., min_length=1, max_length=512)
 
 
+class InterviewQuestionRequest(BaseModel):
+    topic: str = Field(default="ML fundamentals", min_length=1, max_length=100)
+    difficulty: str = Field(default="medium", max_length=16)
+
+
+class InterviewEvaluateRequest(BaseModel):
+    topic: str = Field(default="ML fundamentals", min_length=1, max_length=100)
+    difficulty: str = Field(default="medium", max_length=16)
+    question: str = Field(..., min_length=1, max_length=800)
+    answer: str = Field(..., min_length=1, max_length=4000)
+
+
 def _srv():
     import bridge.server as srv
     return srv
@@ -279,3 +291,109 @@ async def api_study_summarize_paper(req: PaperSummarizeRequest):
         "stored_chunks": stored_chunks,
         "model": used_model,
     }
+
+
+@router.post("/api/study/interview/question")
+async def api_interview_question(req: InterviewQuestionRequest):
+    srv = _srv()
+    agent = srv.agent
+    if not agent:
+        return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready."})
+    store = _get_practice(srv)
+    diff = req.difficulty.strip().lower()
+    if diff not in ("easy", "medium", "hard"):
+        diff = "medium"
+    prior = store.recent_interview_questions(req.topic, limit=12) if store else []
+    avoid_block = (
+        "Do NOT repeat any of these previously asked questions:\n- " + "\n- ".join(p[:180] for p in prior)
+        if prior
+        else "No prior questions logged for this topic yet."
+    )
+    prompt = (
+        f"Ask exactly ONE {diff}-difficulty technical ML/CS interview question on '{req.topic.strip()}'.\n"
+        f"{avoid_block}\n"
+        "Output only the question itself (1-3 sentences), with no solution or hints."
+    )
+    _, mode_fallbacks, _ = agent._active_model_routing()
+    preferred = "deepseek-r1:8b"
+    fallbacks = [m for m in mode_fallbacks if m != preferred]
+    try:
+        q_text, used_model = await agent.llm.chat_with_fallback(
+            messages=[
+                {"role": "system", "content": "You are a rigorous AI/ML engineering interviewer."},
+                {"role": "user", "content": prompt},
+            ],
+            preferred_model=preferred,
+            fallback_models=fallbacks,
+            temperature=0.45,
+            num_predict=260,
+            think=False,
+        )
+    except Exception as exc:
+        return JSONResponse(status_code=503, content={"ok": False, "error": f"LLM unavailable: {exc}"})
+    return {
+        "ok": True,
+        "topic": req.topic.strip(),
+        "difficulty": diff,
+        "question": q_text.strip(),
+        "avoided_repeats": len(prior),
+        "model": used_model,
+    }
+
+
+@router.post("/api/study/interview/evaluate")
+async def api_interview_evaluate(req: InterviewEvaluateRequest):
+    srv = _srv()
+    agent = srv.agent
+    if not agent:
+        return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready."})
+    store = _get_practice(srv)
+    diff = req.difficulty.strip().lower()
+    if diff not in ("easy", "medium", "hard"):
+        diff = "medium"
+    prompt = (
+        f"Topic: {req.topic.strip()} ({diff})\n"
+        f"Question: {req.question.strip()}\n"
+        f"Candidate Answer: {req.answer.strip()}\n\n"
+        "Give concise, honest interview feedback covering:\n"
+        "1. What was strong\n2. Gaps or misconceptions\n3. Ideal key points to mention in an interview."
+    )
+    _, mode_fallbacks, _ = agent._active_model_routing()
+    preferred = "deepseek-r1:8b"
+    fallbacks = [m for m in mode_fallbacks if m != preferred]
+    try:
+        feedback, used_model = await agent.llm.chat_with_fallback(
+            messages=[
+                {"role": "system", "content": "You evaluate AI/ML technical interview answers concisely and constructively."},
+                {"role": "user", "content": prompt},
+            ],
+            preferred_model=preferred,
+            fallback_models=fallbacks,
+            temperature=0.25,
+            num_predict=600,
+            think=False,
+        )
+    except Exception as exc:
+        return JSONResponse(status_code=503, content={"ok": False, "error": f"LLM unavailable: {exc}"})
+    rec = None
+    if store:
+        rec = store.log_interview(req.topic, diff, req.question, req.answer, feedback)
+    return {"ok": True, "feedback": feedback.strip(), "attempt": rec, "model": used_model}
+
+
+@router.get("/api/study/interviews")
+async def api_list_interviews(limit: int = 30):
+    store = _get_practice(_srv())
+    if not store:
+        return {"ok": True, "interviews": []}
+    return {"ok": True, "interviews": store.list_interviews(limit=limit)}
+
+
+@router.delete("/api/study/interviews/{interview_id}")
+async def api_delete_interview(interview_id: str):
+    store = _get_practice(_srv())
+    if not store:
+        return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready."})
+    if not store.delete_interview(interview_id):
+        return JSONResponse(status_code=404, content={"ok": False, "error": "Interview record not found."})
+    return {"ok": True}

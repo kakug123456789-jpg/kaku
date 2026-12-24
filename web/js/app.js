@@ -55,6 +55,7 @@ const SLASH_COMMANDS = [
   { cmd: "/summarize", desc: "Summarize our thread in tight bullets", run: () => sendMessage("Summarize this conversation in crisp key bullets and action items.") },
   { cmd: "/quiz", desc: "Flashcards from study notes + weak-area log (/quiz <topic>)", run: (arg) => runFlashcardQuiz(arg) },
   { cmd: "/weak-areas", desc: "Summarize under-practiced quiz & DSA topics", run: async () => { const r = await fetchJson("/api/study/weak-areas"); appendAssistantMessage(r.ok ? (r.data?.summary || "No weak areas yet.") : "Could not load weak areas."); } },
+  { cmd: "/interview", desc: "Opt-in mock interview (/interview <topic> [easy|medium|hard])", run: (arg) => runMockInterview(arg) },
   { cmd: "/brief", desc: "Concise briefing of overdue, due-soon & stale goals", run: () => showGoalsBriefing(true) },
   { cmd: "/canvas", desc: "Open the Live Canvas drawer", run: () => { toggleInspector(true); switchInspectorTab("canvas"); } },
   { cmd: "/new", desc: "Start a fresh conversation thread", run: () => startNewChat() },
@@ -739,6 +740,64 @@ async function runFlashcardQuiz(rawTopic) {
   }
   const tag = msgEl.querySelector(".msg-model-tag");
   if (tag) tag.textContent = data.model || "local";
+  scrollChatBottom();
+}
+
+async function runMockInterview(rawArg) {
+  const parts = String(rawArg || "").trim().split(/\s+/).filter(Boolean);
+  let difficulty = "medium";
+  if (parts.length && ["easy", "medium", "hard"].includes(parts[parts.length - 1].toLowerCase())) {
+    difficulty = parts.pop().toLowerCase();
+  }
+  const topic = parts.join(" ") || "ML fundamentals";
+  appendUserMessage(`/interview ${topic} ${difficulty}`);
+  const msgEl = createStreamingAssistantMessage();
+  const bodyEl = msgEl.querySelector(".stream-body");
+  if (bodyEl) bodyEl.innerHTML = `<span class="ctx-note">Preparing a ${escapeHtml(difficulty)} mock interview question on <strong>${escapeHtml(topic)}</strong> (preferring deepseek-r1:8b)...</span>`;
+  const { ok, data } = await fetchJson("/api/study/interview/question", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ topic, difficulty }),
+  });
+  if (!ok) {
+    finalizeAssistantElement(msgEl, `Mock interview unavailable: ${data.error || "Unknown error"}`);
+    return;
+  }
+  const q = String(data.question || "");
+  if (bodyEl) {
+    bodyEl.innerHTML = `
+      <div class="goal-row">
+        <div class="mono" style="font-size:10px;color:var(--accent);">MOCK INTERVIEW · ${escapeHtml(topic)} · ${escapeHtml(difficulty)} (avoided ${data.avoided_repeats || 0} repeat(s))</div>
+        <div style="font-size:13.5px;margin-top:6px;">${escapeHtml(q)}</div>
+        <textarea class="insp-textarea" style="min-height:76px;margin-top:8px;" placeholder="Type your answer (or dictate via voice)..." data-int-ans="1"></textarea>
+        <div class="code-header-actions" style="margin-top:6px;">
+          <button type="button" class="btn-primary-sm" data-int-submit="1">Evaluate Answer</button>
+        </div>
+        <div class="int-feedback" style="margin-top:8px;"></div>
+      </div>`;
+    bodyEl.querySelector("[data-int-submit]")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      const answer = bodyEl.querySelector("[data-int-ans]")?.value.trim() || "";
+      if (!answer) return showToast("Enter an answer first", "error");
+      btn.disabled = true;
+      const fb = bodyEl.querySelector(".int-feedback");
+      if (fb) fb.innerHTML = `<span class="ctx-note">Evaluating with ${escapeHtml(data.model || "deepseek-r1:8b")}...</span>`;
+      const ev = await fetchJson("/api/study/interview/evaluate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ topic, difficulty, question: q, answer }),
+      });
+      if (!ev.ok) {
+        btn.disabled = false;
+        if (fb) fb.textContent = ev.data?.error || "Evaluation failed.";
+        return;
+      }
+      if (fb) fb.innerHTML = `<div class="md">${renderMarkdown(ev.data?.feedback || "")}</div><div class="ctx-note" style="margin-top:4px;">Attempt logged to Inspector → Memory (repeat tracked).</div>`;
+      scrollChatBottom();
+    });
+  }
+  const tag = msgEl.querySelector(".msg-model-tag");
+  if (tag) tag.textContent = data.model || "deepseek-r1:8b";
   scrollChatBottom();
 }
 

@@ -443,6 +443,8 @@ export function createInspectorController({
     const dsaLogs = (dsaRes.ok && dsaRes.data?.logs) || [];
     const portRes = await fetchJson("/api/goals/portfolio").catch(() => ({ ok: false, data: { projects: [] } }));
     const portfolioProjects = (portRes.ok && portRes.data?.projects) || [];
+    const intRes = await fetchJson("/api/study/interviews").catch(() => ({ ok: false, data: { interviews: [] } }));
+    const interviews = (intRes.ok && intRes.data?.interviews) || [];
     if (isStale()) return;
     body.innerHTML = `
       <div class="insp-card">
@@ -619,6 +621,19 @@ export function createInspectorController({
       </div>
       <div class="insp-card">
         <div class="insp-row">
+          <span class="insp-field-label">Mock Interviews (${interviews.length})</span>
+          <span class="mono" style="font-size:9.5px;color:var(--text-muted);">/interview</span>
+        </div>
+        <div class="insp-list">
+          ${
+            interviews.length
+              ? interviews.slice(0, 8).map((iv) => `<div class="insp-item"><span class="insp-item-name" style="flex-direction:column;align-items:flex-start;gap:1px;"><span class="mono" style="font-size:9.5px;color:var(--accent);">${escapeHtml(iv.topic)} · ${escapeHtml(iv.difficulty)}</span><span style="font-size:11px;white-space:normal;">${escapeHtml(String(iv.question || "").slice(0, 110))}</span></span><button type="button" class="thread-del-btn" style="opacity:0.85;" data-del-iv="${escapeHtml(iv.id)}" title="Delete attempt">${icon("close", 11)}</button></div>`).join("")
+              : `<span class="ctx-note">Opt-in per session via <code>/interview &lt;topic&gt; [easy|medium|hard]</code>.</span>`
+          }
+        </div>
+      </div>
+      <div class="insp-card">
+        <div class="insp-row">
           <span class="insp-field-label">Learned Mode Patterns</span>
           ${usageCounts.length ? `<button type="button" class="btn-ghost" id="usage-reset-btn" style="height:22px;padding:0 8px;font-size:10px;">Reset</button>` : ""}
         </div>
@@ -783,6 +798,16 @@ export function createInspectorController({
         const { ok } = await fetchJson(`/api/study/dsa/${encodeURIComponent(lid)}`, { method: "DELETE" });
         if (ok) {
           showToast("Log deleted", "ok");
+          refreshInspectorTab();
+        }
+      });
+    });
+    body.querySelectorAll("[data-del-iv]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const iid = btn.getAttribute("data-del-iv");
+        const { ok } = await fetchJson(`/api/study/interviews/${encodeURIComponent(iid)}`, { method: "DELETE" });
+        if (ok) {
+          showToast("Interview record deleted", "ok");
           refreshInspectorTab();
         }
       });
