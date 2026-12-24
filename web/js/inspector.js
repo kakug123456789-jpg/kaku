@@ -424,8 +424,46 @@ export function createInspectorController({
     const nudgeRes = await fetchJson("/api/memory/usage-nudges").catch(() => ({ ok: false, data: { counts: [], suggestions: [] } }));
     const usageCounts = (nudgeRes.ok && nudgeRes.data?.counts) || [];
     const usageSuggestions = (nudgeRes.ok && nudgeRes.data?.suggestions) || [];
+    const goalsRes = await fetchJson("/api/goals").catch(() => ({ ok: false, data: { goals: [] } }));
+    const goals = (goalsRes.ok && goalsRes.data?.goals) || [];
     if (isStale()) return;
     body.innerHTML = `
+      <div class="insp-card">
+        <div class="insp-row">
+          <span class="insp-field-label">Active Goals (${goals.filter((g) => g.status === "open" || g.status === "in_progress").length})</span>
+          <span class="mono" style="font-size:10px;color:var(--text-muted);">${goals.length} total</span>
+        </div>
+        <div class="insp-list" id="goals-list">
+          ${
+            goals.length
+              ? goals
+                  .map((g) => {
+                    const dueLabel = g.due_at ? g.due_at.replace("T", " ").slice(0, 16) : "";
+                    const meta = [g.linked_project ? `#${escapeHtml(g.linked_project)}` : "", dueLabel ? `due ${escapeHtml(dueLabel)}` : ""].filter(Boolean).join(" · ");
+                    return `<div class="goal-row ${escapeHtml(g.status)}">
+                      <div class="goal-row-main">
+                        <span class="goal-text">${escapeHtml(g.text)}</span>
+                        ${meta ? `<span class="goal-meta mono">${meta}</span>` : ""}
+                      </div>
+                      <div class="goal-row-controls">
+                        <select class="goal-status-select" data-goal-status="${escapeHtml(g.id)}" aria-label="Goal status">
+                          ${["open", "in_progress", "done", "dropped"].map((st) => `<option value="${st}" ${g.status === st ? "selected" : ""}>${st.replace("_", " ")}</option>`).join("")}
+                        </select>
+                        <button type="button" class="thread-del-btn" style="opacity:0.85;" data-del-goal="${escapeHtml(g.id)}" title="Delete goal">${icon("close", 11)}</button>
+                      </div>
+                    </div>`;
+                  })
+                  .join("")
+              : `<div class="empty-panel compact"><div class="empty-panel-icon">${icon("check", 14)}</div><div class="empty-panel-title">No goals tracked yet</div><div class="empty-panel-desc">Say “add a goal: …” in chat or create one below to track across sessions.</div></div>`
+          }
+        </div>
+        <input type="text" class="insp-input" id="goal-text-input" placeholder="Goal (e.g. Fix VAD threshold bug)" />
+        <div class="goal-form-row">
+          <input type="text" class="insp-input" id="goal-proj-input" placeholder="Project (e.g. KAKU)" />
+          <input type="datetime-local" class="insp-input" id="goal-due-input" aria-label="Optional due date" />
+        </div>
+        <button type="button" class="btn-primary-sm" id="goal-add-btn">Add Goal</button>
+      </div>
       <div class="insp-card">
         <div class="insp-row"><span class="insp-field-label">Embed Model</span><span class="mono" style="font-size:10.5px;">${escapeHtml(state.status?.embedding_model || "nomic-embed-text:v1.5")}</span></div>
         <div class="insp-row"><span class="insp-field-label">Stored Vectors</span><span class="mono">${mem.semantic_vectors ?? 0}</span></div>
@@ -467,6 +505,42 @@ export function createInspectorController({
         }
         ${usageSuggestions.length ? `<div class="ctx-note" style="color:var(--accent);">${usageSuggestions.length} pending default suggestion(s) in Model Picker.</div>` : ""}
       </div>`;
+    $("goal-add-btn")?.addEventListener("click", async () => {
+      const text = $("goal-text-input").value.trim();
+      if (!text) return showToast("Enter a goal description", "error");
+      const linked_project = $("goal-proj-input").value.trim() || null;
+      const rawDue = $("goal-due-input").value;
+      const due_at = rawDue ? new Date(rawDue).toISOString() : null;
+      const { ok, data } = await fetchJson("/api/goals", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, linked_project, due_at }),
+      });
+      showToast(ok ? "Goal added" : data.error || "Could not add goal", ok ? "ok" : "error");
+      if (ok) refreshInspectorTab();
+    });
+    body.querySelectorAll("[data-goal-status]").forEach((sel) => {
+      sel.addEventListener("change", async () => {
+        const gid = sel.getAttribute("data-goal-status");
+        const { ok } = await fetchJson(`/api/goals/${encodeURIComponent(gid)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: sel.value }),
+        });
+        showToast(ok ? `Goal marked ${sel.value.replace("_", " ")}` : "Update failed", ok ? "ok" : "error");
+        if (ok) refreshInspectorTab();
+      });
+    });
+    body.querySelectorAll("[data-del-goal]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const gid = btn.getAttribute("data-del-goal");
+        const { ok } = await fetchJson(`/api/goals/${encodeURIComponent(gid)}`, { method: "DELETE" });
+        if (ok) {
+          showToast("Goal deleted", "ok");
+          refreshInspectorTab();
+        }
+      });
+    });
     $("usage-reset-btn")?.addEventListener("click", async () => {
       const { ok } = await fetchJson("/api/memory/usage-nudges/reset", { method: "POST" });
       showToast(ok ? "Usage patterns cleared" : "Reset failed", ok ? "ok" : "error");

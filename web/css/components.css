@@ -1522,6 +1522,70 @@ textarea:disabled {
   cursor: not-allowed;
 }
 
+/* Persistent Goals Panel (inside Inspector -> Memory) */
+.goal-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.goal-row.done .goal-text,
+.goal-row.dropped .goal-text {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+.goal-row.in_progress {
+  border-color: var(--border-accent);
+  background: var(--accent-soft);
+}
+
+.goal-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.goal-text {
+  font-size: var(--fs-sm);
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.goal-meta {
+  font-size: var(--fs-2xs);
+  color: var(--text-muted);
+}
+
+.goal-row-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.goal-status-select {
+  height: 24px;
+  padding: 0 var(--sp-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.goal-form-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--sp-2);
+}
+
 /* Usage-Pattern Default Nudge Banner (reuses fadeUp entrance from messages/chips) */
 .mp-nudge {
   display: flex;
