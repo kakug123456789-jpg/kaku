@@ -61,6 +61,32 @@ class TestUsagePatternNudges(unittest.TestCase):
             self.assertEqual(reset_summary["counts"], [])
             self.assertEqual(reset_summary["suggestions"], [])
 
+    def test_contextual_goal_nudges_reuse_shared_dismiss_store(self):
+        with tempfile.TemporaryDirectory() as td:
+            mem = MemoryManager(db_path=os.path.join(td, "gn.sqlite"))
+            goals = [
+                {"id": "g1", "text": "Fix VAD threshold bug", "status": "open", "linked_project": "KAKU"},
+                {"id": "g2", "text": "Review graph theory proof", "status": "in_progress", "linked_project": "DSA"},
+            ]
+            # Mode 1 (Lockdown) does not emit goal nudges
+            self.assertEqual(mem.get_contextual_goal_nudges(mode_id=1, goals=goals), [])
+            # Mode 4 (Builder) matches KAKU/VAD goal
+            b_nudges = mem.get_contextual_goal_nudges(mode_id=4, goals=goals)
+            self.assertEqual(len(b_nudges), 1)
+            self.assertEqual(b_nudges[0]["goal_id"], "g1")
+            # Mode 3 (Scholar) matches DSA/proof goal
+            s_nudges = mem.get_contextual_goal_nudges(mode_id=3, goals=goals)
+            self.assertEqual(len(s_nudges), 1)
+            self.assertEqual(s_nudges[0]["goal_id"], "g2")
+
+            # Dismissing via shared store hides only that nudge
+            mem.dismiss_nudge_key(b_nudges[0]["dismiss_key"])
+            self.assertEqual(mem.get_contextual_goal_nudges(mode_id=4, goals=goals), [])
+            self.assertEqual(len(mem.get_contextual_goal_nudges(mode_id=3, goals=goals)), 1)
+            # Reset clears goal nudge dismissals too
+            mem.reset_mode_usage()
+            self.assertEqual(len(mem.get_contextual_goal_nudges(mode_id=4, goals=goals)), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

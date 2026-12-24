@@ -27,8 +27,9 @@ class MemoryFactRequest(BaseModel):
 
 
 class NudgeDismissRequest(BaseModel):
-    mode: int = Field(..., ge=1, le=4)
-    model: str = Field(..., min_length=1, max_length=120)
+    mode: int = Field(default=1, ge=1, le=4)
+    model: str = Field(default="", max_length=120)
+    dismiss_key: str = Field(default="", max_length=120)
 
 
 def _srv():
@@ -97,13 +98,19 @@ async def api_delete_memory_fact(key: str):
 async def api_get_usage_nudges():
     agent = _srv().agent
     if not agent or not getattr(agent, "memory", None):
-        return {"ok": True, "counts": [], "suggestions": [], "min_switches": 5}
+        return {"ok": True, "counts": [], "suggestions": [], "goal_nudges": [], "min_switches": 5}
     defaults = {mid: spec.primary_model for mid, spec in MODE_SPECS.items()}
     summary = agent.memory.get_mode_usage_summary(
         current_overrides=getattr(agent.mode_manager, "model_overrides", {}),
         mode_defaults=defaults,
     )
-    return {"ok": True, **summary}
+    goal_nudges = []
+    if getattr(agent, "goals", None) is not None:
+        goal_nudges = agent.memory.get_contextual_goal_nudges(
+            mode_id=agent.mode_manager.active_mode_id,
+            goals=agent.goals.list_goals(statuses=("open", "in_progress")),
+        )
+    return {"ok": True, **summary, "goal_nudges": goal_nudges}
 
 
 @router.post("/api/memory/usage-nudges/dismiss")
@@ -111,7 +118,10 @@ async def api_dismiss_usage_nudge(req: NudgeDismissRequest):
     agent = _srv().agent
     if not agent or not getattr(agent, "memory", None):
         return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready."})
-    agent.memory.dismiss_mode_nudge(req.mode, req.model)
+    if req.dismiss_key.strip():
+        agent.memory.dismiss_nudge_key(req.dismiss_key.strip())
+    elif req.model.strip():
+        agent.memory.dismiss_mode_nudge(req.mode, req.model)
     return {"ok": True}
 
 

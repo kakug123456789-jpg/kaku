@@ -812,6 +812,53 @@ class MemoryManager:
 
         return {"counts": counts, "suggestions": suggestions, "min_switches": threshold}
 
+    def get_contextual_goal_nudges(
+        self,
+        *,
+        mode_id: int,
+        goals: List[Dict[str, Optional[str]]],
+    ) -> List[Dict[str, object]]:
+        """
+        Matches open/in_progress goals to the active mode context, reusing the existing
+        dismissed_mode_nudges store (zero second nudge system). Never auto-acts on a goal.
+        """
+        mode_keywords = {
+            3: ("study", "exam", "dsa", "quiz", "proof", "theorem", "math", "notes", "research", "learn", "paper", "course", "graph", "ml", "ai"),
+            4: ("kaku", "code", "bug", "fix", "refactor", "build", "api", "test", "ui", "css", "script", "app", "repo", "vad"),
+        }
+        kws = mode_keywords.get(int(mode_id))
+        if not kws or not goals:
+            return []
+        dismissed = self._get_dismissed_nudges()
+        for g in goals:
+            if g.get("status") not in ("open", "in_progress"):
+                continue
+            gid = str(g.get("id") or "")
+            if not gid:
+                continue
+            key = f"goal:{gid}:mode:{int(mode_id)}"
+            if key in dismissed:
+                continue
+            hay = f"{g.get('text') or ''} {g.get('linked_project') or ''}".lower()
+            if any(re.search(rf"\b{re.escape(kw)}\b", hay) for kw in kws):
+                return [{
+                    "dismiss_key": key,
+                    "goal_id": gid,
+                    "mode_id": int(mode_id),
+                    "text": str(g.get("text") or ""),
+                    "linked_project": str(g.get("linked_project") or ""),
+                }]
+        return []
+
+    def dismiss_nudge_key(self, key: str) -> None:
+        """Persists any nudge dismissal key (mode switch or goal-context) in the shared list."""
+        clean = (key or "").strip()[:120]
+        if not clean:
+            return
+        dismissed = self._get_dismissed_nudges()
+        dismissed.add(clean)
+        self.set_preference("dismissed_mode_nudges", json.dumps(sorted(dismissed)))
+
     def health_check(self) -> Dict[str, object]:
         """Runs a fast non-blocking SQLite WAL integrity probe."""
         with self._connect() as conn:

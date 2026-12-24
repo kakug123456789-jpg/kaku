@@ -546,6 +546,38 @@ const { loadModels, closeModelPopover, openModelPopover } =
     updateActiveModeUI,
   });
 
+async function refreshGoalNudge() {
+  const slot = $("composer-nudge-slot");
+  if (!slot) return;
+  const { ok, data } = await fetchJson("/api/memory/usage-nudges").catch(() => ({ ok: false, data: {} }));
+  const nudge = (ok && Array.isArray(data?.goal_nudges) && data.goal_nudges[0]) || null;
+  if (!nudge) {
+    slot.innerHTML = "";
+    return;
+  }
+  const proj = nudge.linked_project ? ` <code>#${escapeHtml(nudge.linked_project)}</code>` : "";
+  slot.innerHTML = `
+    <div class="mp-nudge" role="status" style="flex-direction:row;align-items:center;justify-content:space-between;gap:8px;">
+      <div class="mp-nudge-text">Open goal:${proj} ${escapeHtml(nudge.text)}</div>
+      <div class="mp-nudge-actions" style="flex-shrink:0;">
+        <button type="button" class="btn-ghost" id="goal-nudge-view">View</button>
+        <button type="button" class="btn-ghost" id="goal-nudge-dismiss">Dismiss</button>
+      </div>
+    </div>`;
+  $("goal-nudge-view")?.addEventListener("click", () => {
+    toggleInspector(true);
+    switchInspectorTab("memory");
+  });
+  $("goal-nudge-dismiss")?.addEventListener("click", async () => {
+    await fetchJson("/api/memory/usage-nudges/dismiss", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dismiss_key: nudge.dismiss_key }),
+    });
+    slot.innerHTML = "";
+  });
+}
+
 async function selectMode(modeId) {
   const { ok, data } = await fetchJson("/api/modes/select", {
     method: "POST",
@@ -556,6 +588,7 @@ async function selectMode(modeId) {
   state.modes = data.modes || state.modes;
   updateActiveModeUI(data.active_mode);
   showToast(`Switched to ${data.active_mode.short_name}`, "ok");
+  refreshGoalNudge();
   if (state.inspectorOpen) refreshInspectorTab();
   $("composer-input")?.focus();
 }
@@ -1379,6 +1412,7 @@ async function init() {
   if (!$("chat-container")?.querySelector(".msg")) {
     showGoalsBriefing(false);
   }
+  refreshGoalNudge();
   try {
     const savedTab = localStorage.getItem("kaku_inspector_tab");
     if (savedTab && ["canvas", "vitals", "files", "scaffold", "memory"].includes(savedTab)) {
