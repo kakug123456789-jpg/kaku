@@ -54,6 +54,7 @@ const SLASH_COMMANDS = [
   { cmd: "/lock", desc: "Switch to Lockdown (Private text)", run: async () => { await selectMode(1); } },
   { cmd: "/summarize", desc: "Summarize our thread in tight bullets", run: () => sendMessage("Summarize this conversation in crisp key bullets and action items.") },
   { cmd: "/quiz", desc: "5 active-recall quiz questions on last topic", run: () => sendMessage("Create 5 concise active-recall quiz questions on our last topic with answers tucked at the end.") },
+  { cmd: "/brief", desc: "Concise briefing of overdue, due-soon & stale goals", run: () => showGoalsBriefing(true) },
   { cmd: "/canvas", desc: "Open the Live Canvas drawer", run: () => { toggleInspector(true); switchInspectorTab("canvas"); } },
   { cmd: "/new", desc: "Start a fresh conversation thread", run: () => startNewChat() },
   { cmd: "/heal", desc: "Run Vitals Self-Heal & DB backup", run: () => { toggleInspector(true); switchInspectorTab("vitals"); } },
@@ -1351,6 +1352,16 @@ function bindEvents() {
   });
 }
 
+async function showGoalsBriefing(explicit = false) {
+  const { ok, data } = await fetchJson("/api/goals/brief").catch(() => ({ ok: false, data: {} }));
+  const brief = (ok && data?.brief) || "";
+  if (brief) {
+    appendAssistantMessage(brief, { model: "goals-brief", fromHistory: true });
+  } else if (explicit) {
+    appendSystemEvent("No overdue, upcoming, or stale goals right now.");
+  }
+}
+
 async function init() {
   hydrateStaticIcons();
   bindEvents();
@@ -1360,6 +1371,10 @@ async function init() {
   await refreshTelemetry();
   refreshVitalsChip();
   await loadSessions();
+  // One-time concise briefing only on fresh session (never interrupting mid-conversation)
+  if (!$("chat-container")?.querySelector(".msg")) {
+    showGoalsBriefing(false);
+  }
   try {
     const savedTab = localStorage.getItem("kaku_inspector_tab");
     if (savedTab && ["canvas", "vitals", "files", "scaffold", "memory"].includes(savedTab)) {

@@ -43,6 +43,15 @@ def _get_store(srv):
     return agent.goals
 
 
+@router.get("/api/goals/brief")
+async def api_goals_brief(stale_days: int = 7):
+    store = _get_store(_srv())
+    if not store:
+        return {"ok": True, "brief": ""}
+    brief = store.build_briefing(stale_days=max(1, min(90, int(stale_days))))
+    return {"ok": True, "brief": brief}
+
+
 @router.get("/api/goals")
 async def api_list_goals(status: str = ""):
     store = _get_store(_srv())

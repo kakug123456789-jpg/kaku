@@ -69,6 +69,29 @@ class TestGoalsStoreAndConfirmFlow(unittest.TestCase):
             self.assertTrue(agent.goals.delete_goal(gid))
             self.assertEqual(agent.goals.list_goals(), [])
 
+    def test_briefing_surfaces_overdue_due_soon_and_stale(self):
+        from datetime import datetime, timedelta, timezone
+
+        with tempfile.TemporaryDirectory() as td:
+            mem = MemoryManager(db_path=os.path.join(td, "brief.sqlite"))
+            store = GoalsStore(mem)
+            # Empty store returns empty briefing
+            self.assertEqual(store.build_briefing(), "")
+
+            now = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
+            store.add_goal("Ship parser", due_at=(now - timedelta(hours=3)).isoformat(), linked_project="KAKU")
+            store.add_goal("Review graphs", due_at=(now + timedelta(hours=12)).isoformat(), linked_project="DSA")
+            stale = store.add_goal("Clean benchmarks")
+            with mem._connect() as conn:
+                conn.execute(
+                    "UPDATE goals SET updated_at = ? WHERE id = ?",
+                    ((now - timedelta(days=12)).isoformat(), stale["id"]),
+                )
+            brief = store.build_briefing(stale_days=7, now=now)
+            self.assertIn("Overdue (1): Ship parser [KAKU]", brief)
+            self.assertIn("Due soon (1): Review graphs [DSA]", brief)
+            self.assertIn("Untouched >7d (1): Clean benchmarks", brief)
+
 
 if __name__ == "__main__":
     unittest.main()
