@@ -14,14 +14,14 @@ import subprocess
 import tempfile
 from typing import Any, Optional
 
+from brain.memory.study_ingest import ALLOWED_STUDY_EXTS, chunk_study_text, extract_study_text, pypdf_available
 from brain.tools.project_studio import PROJECTS_ROOT
 
 logger = logging.getLogger("KakuBridge")
 
-_ALLOWED_NOTE_EXTS = {".md", ".txt", ".py", ".json", ".yaml", ".yml"}
+_ALLOWED_NOTE_EXTS = ALLOWED_STUDY_EXTS
 _SKIP_DIRS = {".venv", "venv", ".git", "__pycache__", "node_modules", "models", "temp", "backups"}
 _MAX_INDEX_FILES = 35
-_MAX_NOTE_BYTES = 1024 * 1024
 _FALLBACK_FFMPEG = r"D:\ffmpeg-7.1.1-essentials_build\ffmpeg-7.1.1-essentials_build\bin\ffmpeg.exe"
 
 
@@ -63,19 +63,31 @@ def normalize_audio_to_wav_b64(raw_bytes: bytes, ext: str) -> str:
             return base64.b64encode(f.read()).decode("ascii")
 
 
-async def index_workspace_notes(agent: Any, raw_path: str = "") -> tuple[int, bool, str]:
+async def index_study_path(
+    agent: Any,
+    raw_path: str = "",
+    source_type: str = "study_note",
+) -> dict[str, Any]:
     """
-    Indexes local workspace files into SQLite semantic vector memory via nomic-embed-text.
-    Returns (status_code, ok, payload_or_error).
+    Indexes local notes, notebooks, and PDFs into SQLite semantic vector memory.
+    Honest fallback: skips PDFs with a clear warning if `pypdf` is not installed.
     """
     target = agent.studio.resolve_path(raw_path) if raw_path.strip() else PROJECTS_ROOT
-    if not agent.studio._is_safe_path(target):
-        return 403, False, "System directory access blocked."
+    if "\x00" in str(raw_path or "") or not agent.studio._is_safe_path(target):
+        return {"ok": False, "status_code": 403, "error": "System directory access blocked."}
     os.makedirs(PROJECTS_ROOT, exist_ok=True)
     if not os.path.exists(target):
-        return 200, True, "0"
+        return {
+            "ok": True,
+            "status_code": 200,
+            "indexed_chunks": 0,
+            "files_indexed": 0,
+            "skipped": [],
+            "pypdf_available": pypdf_available(),
+            "target": target,
+        }
 
-    files_to_index = []
+    files_to_index: list[str] = []
     if os.path.isfile(target):
         files_to_index.append(target)
     else:
@@ -92,22 +104,49 @@ async def index_workspace_notes(agent: Any, raw_path: str = "") -> tuple[int, bo
                 break
 
     indexed_chunks = 0
+    files_indexed = 0
+    skipped: list[dict[str, str]] = []
+    base_dir = PROJECTS_ROOT if os.path.abspath(target).startswith(os.path.abspath(PROJECTS_ROOT)) else (
+        os.path.dirname(target) if os.path.isfile(target) else target
+    )
+
     for fpath in files_to_index:
         try:
-            if not agent.studio._is_safe_path(fpath) or os.path.getsize(fpath) > _MAX_NOTE_BYTES:
+            if not agent.studio._is_safe_path(fpath):
                 continue
-            with open(fpath, "r", encoding="utf-8", errors="ignore") as f:
-                content = f.read(16000).strip()
-            if len(content) < 20:
+            content, warn = extract_study_text(fpath)
+            rel = os.path.relpath(fpath, base_dir).replace("\\", "/")
+            if warn:
+                if fpath.lower().endswith(".pdf") or os.path.isfile(target):
+                    skipped.append({"file": rel, "reason": warn})
                 continue
-            rel = os.path.relpath(fpath, PROJECTS_ROOT)
-            chunks = [content[i : i + 900] for i in range(0, min(len(content), 3600), 900)]
+            chunks = chunk_study_text(content, chunk_size=900, max_chunks=6)
+            file_chunks = 0
             for idx, chunk in enumerate(chunks):
-                vec = await agent.llm.embed_text(f"Note ({rel}): {chunk}")
+                vec = await agent.llm.embed_text(f"Study ({rel}): {chunk}")
                 if vec:
-                    await asyncio.to_thread(agent.memory.store_embedding, "note", f"{rel}#{idx}", chunk, vec)
+                    await asyncio.to_thread(agent.memory.store_embedding, source_type, f"{rel}#{idx}", chunk, vec)
                     indexed_chunks += 1
+                    file_chunks += 1
+            if file_chunks > 0:
+                files_indexed += 1
         except Exception as exc:
             logger.debug("Note indexing skipped for %s: %s", fpath, exc)
 
-    return 200, True, str(indexed_chunks)
+    return {
+        "ok": True,
+        "status_code": 200,
+        "indexed_chunks": indexed_chunks,
+        "files_indexed": files_indexed,
+        "skipped": skipped,
+        "pypdf_available": pypdf_available(),
+        "target": target,
+    }
+
+
+async def index_workspace_notes(agent: Any, raw_path: str = "") -> tuple[int, bool, str]:
+    """Backward-compatible wrapper returning (status_code, ok, count_or_error)."""
+    res = await index_study_path(agent, raw_path, source_type="note")
+    if not res["ok"]:
+        return int(res["status_code"]), False, str(res.get("error", "Indexing failed"))
+    return 200, True, str(res["indexed_chunks"])

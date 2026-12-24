@@ -236,6 +236,8 @@ class TestBridgeAPI(unittest.TestCase):
             ("GET", "/api/telemetry"),
             ("POST", "/api/multimodal/analyze"),
             ("POST", "/api/memory/index"),
+            ("GET", "/api/memory/study-sources"),
+            ("DELETE", "/api/memory/study-sources"),
             ("GET", "/api/memory/facts"),
             ("POST", "/api/memory/facts"),
             ("DELETE", "/api/memory/facts/{key}"),
@@ -285,7 +287,7 @@ class TestBridgeAPI(unittest.TestCase):
             elif isinstance(r, APIWebSocketRoute):
                 actual.add(("WS", r.path))
         self.assertEqual(actual, expected)
-        self.assertEqual(len(actual), 61)
+        self.assertEqual(len(actual), 63)
 
 
 if __name__ == "__main__":

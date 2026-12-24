@@ -694,6 +694,85 @@ class MemoryManager:
             for blended, cos_val, rec_val, kw_val, s_type, s_ref, text in scored[:top_k]
         ]
 
+    def list_indexed_sources(
+        self,
+        source_types: Optional[tuple] = ("note", "study_note", "paper"),
+    ) -> List[Dict[str, object]]:
+        """Lists unique indexed documents grouped from `semantic_memory` rows."""
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            if source_types:
+                placeholders = ",".join("?" for _ in source_types)
+                cursor.execute(
+                    f"SELECT source_type, source_ref, created_at FROM semantic_memory "
+                    f"WHERE source_type IN ({placeholders}) ORDER BY id DESC",
+                    tuple(source_types),
+                )
+            else:
+                cursor.execute("SELECT source_type, source_ref, created_at FROM semantic_memory ORDER BY id DESC")
+            rows = cursor.fetchall()
+
+        grouped: Dict[tuple, Dict[str, object]] = {}
+        for s_type, s_ref, created_at in rows:
+            base = str(s_ref).split("#", 1)[0]
+            key = (str(s_type), base)
+            item = grouped.get(key)
+            if item is None:
+                grouped[key] = {
+                    "source_type": str(s_type),
+                    "source": base,
+                    "chunks": 1,
+                    "last_indexed": str(created_at or ""),
+                }
+            else:
+                item["chunks"] = int(item["chunks"]) + 1
+                if str(created_at or "") > str(item["last_indexed"]):
+                    item["last_indexed"] = str(created_at or "")
+        return sorted(grouped.values(), key=lambda x: str(x["last_indexed"]), reverse=True)
+
+    def delete_indexed_source(self, source_type: str, source_prefix: str) -> int:
+        """Removes all semantic_memory chunks belonging to a document and invalidates cache."""
+        clean_type = (source_type or "").strip()
+        clean_prefix = (source_prefix or "").strip()
+        if not clean_type or not clean_prefix:
+            return 0
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "DELETE FROM semantic_memory WHERE source_type = ? AND (source_ref = ? OR source_ref LIKE ?)",
+                (clean_type, clean_prefix, f"{clean_prefix}#%"),
+            )
+            deleted = int(cursor.rowcount or 0)
+            conn.commit()
+        if deleted > 0:
+            with self._lock:
+                self._vec_cache = None
+        return deleted
+
+    def search_study_keyword(self, query: str, limit: int = 4) -> List[Dict[str, object]]:
+        """Offline keyword fallback across indexed study_note/note/paper chunks."""
+        tokens = _tokenize_keywords(query)
+        if not tokens:
+            return []
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT source_type, source_ref, content FROM semantic_memory "
+                "WHERE source_type IN ('study_note', 'note', 'paper') ORDER BY id DESC LIMIT 300"
+            )
+            rows = cursor.fetchall()
+        scored = []
+        for s_type, s_ref, content in rows:
+            c_tokens = _tokenize_keywords(str(content or ""))
+            hits = len(tokens & c_tokens)
+            if hits > 0:
+                scored.append((hits / len(tokens), s_type, s_ref, content))
+        scored.sort(key=lambda x: x[0], reverse=True)
+        return [
+            {"score": round(sc, 3), "source_type": st, "source_ref": sr, "content": txt}
+            for sc, st, sr, txt in scored[:limit]
+        ]
+
     # ── Statistics ─────────────────────────────────────────────────────────
 
     def get_stats(self) -> Dict[str, object]:

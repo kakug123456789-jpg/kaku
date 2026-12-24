@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import os
 import re
 
 from fastapi import APIRouter, Request
@@ -9,8 +11,9 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from brain.memory.memory_manager import INTERNAL_PREF_KEYS
+from brain.memory.study_ingest import pypdf_available
 from brain.modes.mode_manager import MODE_SPECS
-from bridge.media import index_workspace_notes
+from bridge.media import index_study_path
 
 router = APIRouter()
 
@@ -37,6 +40,11 @@ def _srv():
     return srv
 
 
+class StudySourceDeleteRequest(BaseModel):
+    source_type: str = Field(..., min_length=1, max_length=32)
+    source: str = Field(..., min_length=1, max_length=512)
+
+
 @router.post("/api/memory/index")
 async def api_memory_index(req: MemoryIndexRequest, request: Request):
     srv = _srv()
@@ -51,14 +59,56 @@ async def api_memory_index(req: MemoryIndexRequest, request: Request):
             status_code=403,
             content={"ok": False, "error": "Semantic note indexing is unavailable in current mode."},
         )
-    status_code, ok, detail = await index_workspace_notes(agent, req.path)
-    if not ok:
-        return JSONResponse(status_code=status_code, content={"ok": False, "error": detail})
+    res = await index_study_path(agent, req.path, source_type="study_note")
+    if not res["ok"]:
+        return JSONResponse(status_code=int(res["status_code"]), content={"ok": False, "error": res.get("error", "Indexing failed.")})
+    target = str(res.get("target") or "")
+    if req.path.strip() and target and os.path.isdir(target) and getattr(agent, "memory", None):
+        raw_dirs = agent.memory.get_preference("study_indexed_dirs", "[]") or "[]"
+        try:
+            dirs = json.loads(raw_dirs) if raw_dirs.startswith("[") else []
+        except Exception:
+            dirs = []
+        if target not in dirs:
+            dirs = [target] + [d for d in dirs if d != target][:9]
+            agent.memory.set_preference("study_indexed_dirs", json.dumps(dirs))
     return {
         "ok": True,
-        "indexed_chunks": int(detail),
+        "indexed_chunks": int(res["indexed_chunks"]),
+        "files_indexed": int(res["files_indexed"]),
+        "skipped": res.get("skipped", []),
+        "pypdf_available": bool(res.get("pypdf_available", False)),
         "embedding_model": agent.llm.embed_model,
     }
+
+
+@router.get("/api/memory/study-sources")
+async def api_list_study_sources():
+    agent = _srv().agent
+    if not agent or not getattr(agent, "memory", None):
+        return {"ok": True, "sources": [], "folders": [], "pypdf_available": pypdf_available()}
+    raw_dirs = agent.memory.get_preference("study_indexed_dirs", "[]") or "[]"
+    try:
+        folders = json.loads(raw_dirs) if raw_dirs.startswith("[") else []
+    except Exception:
+        folders = []
+    return {
+        "ok": True,
+        "sources": agent.memory.list_indexed_sources(),
+        "folders": folders,
+        "pypdf_available": pypdf_available(),
+    }
+
+
+@router.delete("/api/memory/study-sources")
+async def api_delete_study_source(req: StudySourceDeleteRequest):
+    agent = _srv().agent
+    if not agent or not getattr(agent, "memory", None):
+        return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready."})
+    deleted = agent.memory.delete_indexed_source(req.source_type, req.source)
+    if deleted <= 0:
+        return JSONResponse(status_code=404, content={"ok": False, "error": "Indexed source not found."})
+    return {"ok": True, "deleted_chunks": deleted, "sources": agent.memory.list_indexed_sources()}
 
 
 @router.get("/api/memory/facts")

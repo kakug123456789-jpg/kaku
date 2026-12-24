@@ -433,6 +433,10 @@ export function createInspectorController({
     const calRes = await fetchJson("/api/goals/calendar").catch(() => ({ ok: false, data: { folder: "", events: [] } }));
     const calFolder = (calRes.ok && calRes.data?.folder) || "";
     const calEvents = (calRes.ok && calRes.data?.events) || [];
+    const studyRes = await fetchJson("/api/memory/study-sources").catch(() => ({ ok: false, data: { sources: [], folders: [], pypdf_available: false } }));
+    const studySources = (studyRes.ok && studyRes.data?.sources) || [];
+    const studyFolders = (studyRes.ok && studyRes.data?.folders) || [];
+    const hasPypdf = Boolean(studyRes.ok && studyRes.data?.pypdf_available);
     if (isStale()) return;
     body.innerHTML = `
       <div class="insp-card">
@@ -533,9 +537,21 @@ export function createInspectorController({
         <button type="button" class="btn-primary-sm" id="fact-add-btn">Save Memory</button>
       </div>
       <div class="insp-card">
-        <span class="insp-field-label">Index Local Notes</span>
-        <input type="text" class="insp-input" id="rag-path" placeholder="Optional path (defaults to projects)" />
-        <button type="button" class="btn-primary-sm" id="rag-index-btn">Run Semantic Indexing</button>
+        <div class="insp-row">
+          <span class="insp-field-label">Study Notes &amp; RAG (${studySources.length})</span>
+          ${studyFolders.length ? `<button type="button" class="btn-ghost" id="rag-reindex-all-btn" style="height:22px;padding:0 8px;font-size:10px;">Re-index</button>` : ""}
+        </div>
+        <div class="insp-list" id="study-sources-list">
+          ${
+            studySources.length
+              ? studySources.slice(0, 18).map((s) => `<div class="insp-item"><span class="insp-item-name" style="flex-direction:column;align-items:flex-start;gap:1px;"><span class="mono" style="font-size:9.5px;color:var(--accent);">${escapeHtml(s.source_type)} · ${s.chunks} chunk(s)</span><span style="font-size:11px;word-break:break-all;">${escapeHtml(s.source)}</span></span><button type="button" class="thread-del-btn" style="opacity:0.85;" data-del-src="${escapeHtml(s.source)}" data-del-src-type="${escapeHtml(s.source_type)}" title="Remove from RAG">${icon("close", 11)}</button></div>`).join("")
+              : `<span class="ctx-note">No study notes, notebooks, or papers indexed yet.</span>`
+          }
+        </div>
+        ${studyFolders.length ? `<span class="mono" style="font-size:9.5px;color:var(--text-muted);word-break:break-all;">Folders: ${studyFolders.map((f) => escapeHtml(f)).join(" · ")}</span>` : ""}
+        <input type="text" class="insp-input" id="rag-path" placeholder="Folder/file path (.md, .txt, .py, .ipynb, .pdf)" />
+        <button type="button" class="btn-primary-sm" id="rag-index-btn">Index Study Material</button>
+        ${hasPypdf ? "" : `<span class="ctx-note">PDF extraction needs optional <code>pypdf</code>; text/markdown/notebooks index offline now.</span>`}
       </div>
       <div class="insp-card">
         <div class="insp-row">
@@ -692,8 +708,41 @@ export function createInspectorController({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ path: $("rag-path").value.trim() }),
       });
-      showToast(ok ? `Indexed ${data.indexed_chunks} chunks` : data.error || "Indexing failed", ok ? "ok" : "error");
+      if (!ok) return showToast(data.error || "Indexing failed", "error");
+      const warn = (data.skipped || []).length ? ` (${data.skipped.length} PDF/file skipped)` : "";
+      showToast(`Indexed ${data.indexed_chunks} chunks across ${data.files_indexed || 0} file(s)${warn}`, "ok");
       refreshStatus();
+      refreshInspectorTab();
+    });
+    $("rag-reindex-all-btn")?.addEventListener("click", async () => {
+      let total = 0;
+      for (const folder of studyFolders) {
+        const { ok, data } = await fetchJson("/api/memory/index", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: folder }),
+        });
+        if (ok) total += Number(data.indexed_chunks || 0);
+      }
+      showToast(`Re-indexed ${total} chunk(s)`, "ok");
+      refreshStatus();
+      refreshInspectorTab();
+    });
+    body.querySelectorAll("[data-del-src]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const source = btn.getAttribute("data-del-src");
+        const source_type = btn.getAttribute("data-del-src-type");
+        const { ok } = await fetchJson("/api/memory/study-sources", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ source_type, source }),
+        });
+        if (ok) {
+          showToast(`Removed ${source}`, "ok");
+          refreshStatus();
+          refreshInspectorTab();
+        }
+      });
     });
   }
 
