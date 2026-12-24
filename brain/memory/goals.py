@@ -300,3 +300,24 @@ class GoalsStore:
             if upd > str(entry["last_activity"]):
                 entry["last_activity"] = upd
         return sorted(grouped.values(), key=lambda x: str(x["last_activity"]), reverse=True)
+
+
+def build_combined_briefing(memory, goals_store: Optional[GoalsStore], stale_days: int = 7) -> str:
+    """
+    Single shared briefing formatter used by /brief API, text /brief, and voice 'brief me'
+    (Piper TTS speaks this exact output in voice-enabled modes).
+    """
+    from brain.memory.calendar_ics import format_upcoming_calendar_brief, load_upcoming_ics_events
+
+    parts: List[str] = []
+    if goals_store is not None:
+        g_brief = goals_store.build_briefing(stale_days=max(1, min(90, int(stale_days))))
+        if g_brief:
+            parts.append(g_brief)
+    if memory is not None:
+        ics_dir = memory.get_preference("calendar_ics_dir") or ""
+        if ics_dir:
+            cal_line = format_upcoming_calendar_brief(load_upcoming_ics_events(ics_dir, days_ahead=7))
+            if cal_line:
+                parts.append(cal_line)
+    return "\n".join(parts)

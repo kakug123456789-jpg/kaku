@@ -109,6 +109,27 @@ class TestGoalsStoreAndConfirmFlow(unittest.TestCase):
             self.assertEqual(kaku_p["open"], 1)
             self.assertEqual(kaku_p["open_items"], ["Add RAG eval"])
 
+    def test_voice_brief_me_matches_slash_brief(self):
+        from brain.memory.goals import build_combined_briefing
+        from datetime import datetime, timedelta, timezone
+
+        with tempfile.TemporaryDirectory() as td:
+            mem = MemoryManager(db_path=os.path.join(td, "vbrief.sqlite"))
+            agent = _StubAgent(mem)
+            router = ActionRouter(agent)
+            agent.goals.add_goal(
+                "Submit ML lab",
+                due_at=(datetime.now(timezone.utc) + timedelta(hours=6)).isoformat(),
+            )
+            res_slash = asyncio.run(router.try_fast_command("/brief", "/brief"))
+            res_voice = asyncio.run(router.try_fast_command("brief me!", "brief me"))
+            res_shared = build_combined_briefing(agent.memory, agent.goals)
+            self.assertEqual(res_slash, res_shared)
+            self.assertEqual(res_voice, res_shared)
+            self.assertIn("Submit ML lab", res_voice)
+            # Mode 1 speaker gate remains strictly off
+            self.assertFalse(agent.mode_manager.current.allow_speaker)
+
 
 if __name__ == "__main__":
     unittest.main()

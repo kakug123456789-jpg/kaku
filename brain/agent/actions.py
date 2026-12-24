@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, List, Optional
 from brain.agent.planner import TaskPlanner, is_multistep_builder_request
 from brain.llm.catalog import describe_model
 from brain.memory.date_parse import parse_due_date
-from brain.memory.goals import GoalsStore, detect_goal_intent
+from brain.memory.goals import GoalsStore, build_combined_briefing, detect_goal_intent
 from brain.memory.practice import PracticeStore, parse_dsa_log_command
 from brain.modes.mode_manager import MODE_SPECS
 from brain.tools.laptop_indexer import LaptopItem
@@ -720,10 +720,24 @@ class ActionRouter:
             ok, err = mm.check_capability("apps")
             return self.agent.tools.refresh_index() if ok else err
 
-        if user_lower in ("brief", "/brief", "goals brief", "show goals brief"):
+        stripped_brief = user_lower.rstrip(" .!?")
+        if stripped_brief in (
+            "brief",
+            "/brief",
+            "brief me",
+            "give me my briefing",
+            "my briefing",
+            "goals brief",
+            "show goals brief",
+            "daily brief",
+            "read my brief",
+        ):
             store = getattr(self.agent, "goals", None) or GoalsStore(self.agent.memory)
             self.agent.goals = store
-            return store.build_briefing() or "No overdue, upcoming, or stale goals right now."
+            return (
+                build_combined_briefing(self.agent.memory, store)
+                or "No overdue, upcoming, or stale goals or calendar events right now."
+            )
 
         if user_lower in ("/weak-areas", "weak areas", "weak-areas", "show weak areas"):
             practice = getattr(self.agent, "practice", None) or PracticeStore(self.agent.memory)

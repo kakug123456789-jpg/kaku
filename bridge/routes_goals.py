@@ -8,8 +8,8 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from brain.memory.calendar_ics import format_upcoming_calendar_brief, load_upcoming_ics_events
-from brain.memory.goals import VALID_GOAL_STATUSES
+from brain.memory.calendar_ics import load_upcoming_ics_events
+from brain.memory.goals import VALID_GOAL_STATUSES, build_combined_briefing
 
 router = APIRouter()
 
@@ -58,18 +58,9 @@ async def api_goals_brief(stale_days: int = 7):
     store = _get_store(srv)
     if not store:
         return {"ok": True, "brief": ""}
-    parts = []
-    g_brief = store.build_briefing(stale_days=max(1, min(90, int(stale_days))))
-    if g_brief:
-        parts.append(g_brief)
     agent = srv.agent
-    if agent and getattr(agent, "memory", None):
-        ics_dir = agent.memory.get_preference("calendar_ics_dir") or ""
-        if ics_dir:
-            cal_line = format_upcoming_calendar_brief(load_upcoming_ics_events(ics_dir, days_ahead=7))
-            if cal_line:
-                parts.append(cal_line)
-    return {"ok": True, "brief": "\n".join(parts)}
+    mem = getattr(agent, "memory", None) if agent else None
+    return {"ok": True, "brief": build_combined_briefing(mem, store, stale_days=stale_days)}
 
 
 @router.get("/api/goals/calendar")
