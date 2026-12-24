@@ -430,6 +430,9 @@ export function createInspectorController({
     const remOn = remRes.ok ? remRes.data?.enabled !== false : true;
     const plansRes = await fetchJson("/api/plans").catch(() => ({ ok: false, data: { plans: [] } }));
     const plans = (plansRes.ok && plansRes.data?.plans) || [];
+    const calRes = await fetchJson("/api/goals/calendar").catch(() => ({ ok: false, data: { folder: "", events: [] } }));
+    const calFolder = (calRes.ok && calRes.data?.folder) || "";
+    const calEvents = (calRes.ok && calRes.data?.events) || [];
     if (isStale()) return;
     body.innerHTML = `
       <div class="insp-card">
@@ -474,6 +477,21 @@ export function createInspectorController({
         <div class="insp-row"><span class="insp-field-label">Messages</span><span class="mono">${mem.total_messages ?? 0}</span></div>
         <div class="insp-row"><span class="insp-field-label">Sessions</span><span class="mono">${mem.total_sessions ?? 0}</span></div>
         <div class="insp-row"><span class="insp-field-label">RAG Rerank</span><span class="mono" style="font-size:9.8px;color:var(--text-secondary);">${escapeHtml(ragText)}</span></div>
+      </div>
+      <div class="insp-card">
+        <div class="insp-row">
+          <span class="insp-field-label">Calendar (.ics · Read-Only)</span>
+          ${calFolder ? `<button type="button" class="btn-ghost" id="cal-clear-btn" style="height:22px;padding:0 8px;font-size:10px;">Clear</button>` : ""}
+        </div>
+        ${
+          calEvents.length
+            ? calEvents.slice(0, 5).map((e) => `<div class="insp-row"><span style="font-size:11px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(e.summary)}</span><span class="mono" style="font-size:9.5px;color:var(--text-muted);flex-shrink:0;">${escapeHtml((e.start || "").replace("T", " ").slice(5, 16))}</span></div>`).join("")
+            : `<span class="ctx-note">${calFolder ? "No upcoming events in next 7 days." : "Point at a local folder of exported .ics files (zero cloud sync)."}</span>`
+        }
+        <div class="insp-row" style="gap:6px;">
+          <input type="text" class="insp-input" id="cal-folder-input" placeholder="e.g. D:\\calendars" value="${escapeHtml(calFolder)}" style="height:25px;font-size:10.5px;" />
+          <button type="button" class="btn-ghost" id="cal-save-btn" style="height:25px;padding:0 8px;font-size:10px;">Watch</button>
+        </div>
       </div>
       <div class="insp-card">
         <span class="insp-field-label">Task Plans (${plans.length})</span>
@@ -531,6 +549,24 @@ export function createInspectorController({
         }
         ${usageSuggestions.length ? `<div class="ctx-note" style="color:var(--accent);">${usageSuggestions.length} pending default suggestion(s) in Model Picker.</div>` : ""}
       </div>`;
+    $("cal-save-btn")?.addEventListener("click", async () => {
+      const path = $("cal-folder-input").value.trim();
+      const { ok, data } = await fetchJson("/api/goals/calendar/folder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path }),
+      });
+      showToast(ok ? `Watching ${path || "none"} (${(data.events || []).length} upcoming)` : data.error || "Invalid folder", ok ? "ok" : "error");
+      if (ok) refreshInspectorTab();
+    });
+    $("cal-clear-btn")?.addEventListener("click", async () => {
+      await fetchJson("/api/goals/calendar/folder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: "" }),
+      });
+      refreshInspectorTab();
+    });
     body.querySelectorAll("[data-approve-plan]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const pid = btn.getAttribute("data-approve-plan");

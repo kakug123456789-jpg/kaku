@@ -26,6 +26,9 @@ INTERNAL_PREF_KEYS = frozenset({
     "mode_model_overrides",
     "adaptive_routing",
     "dismissed_mode_nudges",
+    "calendar_ics_dir",
+    "study_indexed_dirs",
+    "wake_word_enabled",
 })
 
 

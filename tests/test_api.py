@@ -243,6 +243,8 @@ class TestBridgeAPI(unittest.TestCase):
             ("POST", "/api/memory/usage-nudges/dismiss"),
             ("POST", "/api/memory/usage-nudges/reset"),
             ("GET", "/api/goals/brief"),
+            ("GET", "/api/goals/calendar"),
+            ("POST", "/api/goals/calendar/folder"),
             ("GET", "/api/goals/reminders/status"),
             ("POST", "/api/goals/reminders/toggle"),
             ("GET", "/api/goals"),
@@ -283,7 +285,7 @@ class TestBridgeAPI(unittest.TestCase):
             elif isinstance(r, APIWebSocketRoute):
                 actual.add(("WS", r.path))
         self.assertEqual(actual, expected)
-        self.assertEqual(len(actual), 59)
+        self.assertEqual(len(actual), 61)
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from brain.memory.calendar_ics import format_upcoming_calendar_brief, load_upcoming_ics_events
 from brain.memory.goals import VALID_GOAL_STATUSES
 
 router = APIRouter()
@@ -32,6 +33,10 @@ class ReminderToggleRequest(BaseModel):
     enabled: bool
 
 
+class CalendarFolderRequest(BaseModel):
+    path: str = Field(default="", max_length=512)
+
+
 def _srv():
     import bridge.server as srv
     return srv
@@ -49,11 +54,58 @@ def _get_store(srv):
 
 @router.get("/api/goals/brief")
 async def api_goals_brief(stale_days: int = 7):
-    store = _get_store(_srv())
+    srv = _srv()
+    store = _get_store(srv)
     if not store:
         return {"ok": True, "brief": ""}
-    brief = store.build_briefing(stale_days=max(1, min(90, int(stale_days))))
-    return {"ok": True, "brief": brief}
+    parts = []
+    g_brief = store.build_briefing(stale_days=max(1, min(90, int(stale_days))))
+    if g_brief:
+        parts.append(g_brief)
+    agent = srv.agent
+    if agent and getattr(agent, "memory", None):
+        ics_dir = agent.memory.get_preference("calendar_ics_dir") or ""
+        if ics_dir:
+            cal_line = format_upcoming_calendar_brief(load_upcoming_ics_events(ics_dir, days_ahead=7))
+            if cal_line:
+                parts.append(cal_line)
+    return {"ok": True, "brief": "\n".join(parts)}
+
+
+@router.get("/api/goals/calendar")
+async def api_get_calendar_events(days_ahead: int = 7):
+    agent = _srv().agent
+    if not agent or not getattr(agent, "memory", None):
+        return {"ok": True, "folder": "", "events": []}
+    folder = agent.memory.get_preference("calendar_ics_dir") or ""
+    events = load_upcoming_ics_events(folder, days_ahead=days_ahead) if folder else []
+    return {
+        "ok": True,
+        "folder": folder,
+        "events": events,
+        "note": "Read-only local .ics import (no live cloud sync).",
+    }
+
+
+@router.post("/api/goals/calendar/folder")
+async def api_set_calendar_folder(req: CalendarFolderRequest):
+    srv = _srv()
+    agent = srv.agent
+    if not agent or not getattr(agent, "memory", None):
+        return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready."})
+    clean = (req.path or "").strip()
+    if "\x00" in clean:
+        return JSONResponse(status_code=400, content={"ok": False, "error": "Invalid path."})
+    if not clean:
+        agent.memory.delete_preference("calendar_ics_dir")
+        return {"ok": True, "folder": "", "events": []}
+    import os
+    if hasattr(agent, "studio") and agent.studio and not agent.studio._is_safe_path(clean):
+        return JSONResponse(status_code=403, content={"ok": False, "error": "System or credential directory blocked."})
+    if not os.path.isdir(clean):
+        return JSONResponse(status_code=404, content={"ok": False, "error": f"Folder not found: {clean}"})
+    agent.memory.set_preference("calendar_ics_dir", clean)
+    return {"ok": True, "folder": clean, "events": load_upcoming_ics_events(clean, days_ahead=7)}
 
 
 @router.get("/api/goals/reminders/status")
