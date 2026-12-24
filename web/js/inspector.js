@@ -558,6 +558,11 @@ export function createInspectorController({
         <input type="text" class="insp-input" id="rag-path" placeholder="Folder/file path (.md, .txt, .py, .ipynb, .pdf)" />
         <button type="button" class="btn-primary-sm" id="rag-index-btn">Index Study Material</button>
         ${hasPypdf ? "" : `<span class="ctx-note">PDF extraction needs optional <code>pypdf</code>; text/markdown/notebooks index offline now.</span>`}
+        <div class="insp-row" style="margin-top:6px;">
+          <input type="text" class="insp-input" id="paper-src-input" placeholder="arXiv URL/ID or local PDF path" style="flex:1;" />
+          <button type="button" class="btn-ghost" id="paper-sum-btn" style="height:30px;padding:0 9px;">Summarize</button>
+        </div>
+        <div id="paper-sum-out" class="ctx-note"></div>
       </div>
       <div class="insp-card">
         <span class="insp-field-label">Projects Portfolio (${portfolioProjects.length})</span>
@@ -781,6 +786,24 @@ export function createInspectorController({
           refreshInspectorTab();
         }
       });
+    });
+    $("paper-sum-btn")?.addEventListener("click", async () => {
+      const src = $("paper-src-input").value.trim();
+      const out = $("paper-sum-out");
+      if (!src) return showToast("Enter an arXiv URL/ID or local path", "error");
+      if (out) out.textContent = "Summarizing paper & filing into RAG...";
+      const { ok, data } = await fetchJson("/api/study/summarize-paper", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source: src }),
+      });
+      if (!ok) {
+        if (out) out.textContent = data.error || "Summarization failed.";
+        return showToast(data.error || "Paper summary failed", "error");
+      }
+      showToast(`Filed ${data.source_ref} (${data.stored_chunks} chunk(s))`, "ok");
+      appendSystemEvent(`Paper summarized (${data.source_ref}): ${data.title}`);
+      refreshInspectorTab();
     });
     $("rag-index-btn")?.addEventListener("click", async () => {
       const { ok, data } = await fetchJson("/api/memory/index", {

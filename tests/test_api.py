@@ -270,6 +270,7 @@ class TestBridgeAPI(unittest.TestCase):
             ("GET", "/api/study/dsa"),
             ("POST", "/api/study/dsa"),
             ("DELETE", "/api/study/dsa/{log_id}"),
+            ("POST", "/api/study/summarize-paper"),
             ("GET", "/api/tools/apps"),
             ("GET", "/api/studio/files"),
             ("GET", "/api/studio/read"),
@@ -296,7 +297,7 @@ class TestBridgeAPI(unittest.TestCase):
             elif isinstance(r, APIWebSocketRoute):
                 actual.add(("WS", r.path))
         self.assertEqual(actual, expected)
-        self.assertEqual(len(actual), 72)
+        self.assertEqual(len(actual), 73)
 
 
 if __name__ == "__main__":

@@ -31,6 +31,10 @@ class DsaLogRequest(BaseModel):
     note: str = Field(default="", max_length=240)
 
 
+class PaperSummarizeRequest(BaseModel):
+    source: str = Field(..., min_length=1, max_length=512)
+
+
 def _srv():
     import bridge.server as srv
     return srv
@@ -195,3 +199,83 @@ async def api_study_dsa_delete(log_id: str):
     if not store.delete_dsa_log(log_id):
         return JSONResponse(status_code=404, content={"ok": False, "error": "DSA log not found."})
     return {"ok": True}
+
+
+@router.post("/api/study/summarize-paper")
+async def api_study_summarize_paper(req: PaperSummarizeRequest):
+    import os
+    from brain.memory.study_ingest import extract_study_text
+    from brain.tools.paper_summary import (
+        build_paper_summary_prompt,
+        fetch_arxiv_metadata,
+        parse_arxiv_id,
+        store_paper_summary_in_rag,
+    )
+
+    srv = _srv()
+    agent = srv.agent
+    if not agent:
+        return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready."})
+    if agent.mode_manager.active_mode_id not in (3, 4):
+        return JSONResponse(
+            status_code=403,
+            content={"ok": False, "error": "Paper summarization requires Mode 3 (Scholar) or Mode 4 (Builder)."},
+        )
+    raw = req.source.strip()
+    if "\x00" in raw:
+        return JSONResponse(status_code=400, content={"ok": False, "error": "Invalid source."})
+
+    arxiv_id = parse_arxiv_id(raw)
+    authors = ""
+    if arxiv_id:
+        try:
+            meta = await fetch_arxiv_metadata(arxiv_id)
+        except Exception as exc:
+            return JSONResponse(status_code=502, content={"ok": False, "error": f"arXiv fetch failed: {exc}"})
+        title = meta["title"]
+        authors = meta["authors"]
+        content = meta["summary"]
+        source_ref = f"arxiv:{arxiv_id}"
+    elif raw.lower().startswith(("http://", "https://")):
+        return JSONResponse(
+            status_code=400,
+            content={"ok": False, "error": "Only https://arxiv.org URLs, arXiv IDs, or local files are supported."},
+        )
+    else:
+        resolved = agent.studio.resolve_path(raw)
+        if not agent.studio._is_safe_path(resolved):
+            return JSONResponse(status_code=403, content={"ok": False, "error": "System directory access blocked."})
+        content, warn = extract_study_text(resolved, max_chars=12000)
+        if warn or not content:
+            return JSONResponse(status_code=400, content={"ok": False, "error": warn or "Could not extract paper text."})
+        title = os.path.basename(resolved)
+        source_ref = f"paper:{title}"
+
+    prompt = build_paper_summary_prompt(title=title, content=content, authors=authors)
+    preferred, fallbacks, _ = agent._active_model_routing()
+    try:
+        summary_text, used_model = await agent.llm.chat_with_fallback(
+            messages=[
+                {"role": "system", "content": "You summarize ML/CS research papers accurately and concisely."},
+                {"role": "user", "content": prompt},
+            ],
+            preferred_model=preferred,
+            fallback_models=fallbacks,
+            temperature=0.25,
+            num_predict=700,
+            think=False,
+        )
+    except Exception as exc:
+        return JSONResponse(status_code=503, content={"ok": False, "error": f"LLM unavailable: {exc}"})
+
+    stored_chunks = await store_paper_summary_in_rag(
+        getattr(agent, "memory", None), agent.llm, source_ref, title, summary_text
+    )
+    return {
+        "ok": True,
+        "title": title,
+        "source_ref": source_ref,
+        "summary": summary_text,
+        "stored_chunks": stored_chunks,
+        "model": used_model,
+    }
