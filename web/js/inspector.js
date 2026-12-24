@@ -149,6 +149,9 @@ export function createInspectorController({
       const scText = sc.last_ttl_s != null
         ? `${sc.last_ttl_s}s (${sc.last_tier || "default"}) · ${sc.hits ?? 0}h/${sc.misses ?? 0}m`
         : "idle";
+      const wwRes = await fetchJson("/api/vitals/wake-word").catch(() => ({ ok: false, data: {} }));
+      const ww = wwRes.ok ? wwRes.data : { enabled: false, engine: "unavailable", note: "Unavailable" };
+      if (isStale()) return;
       const tone = data.score >= 80 ? "var(--emerald)" : data.score >= 50 ? "var(--amber)" : "var(--danger)";
       body.innerHTML = `
         <div class="insp-card">
@@ -176,11 +179,24 @@ export function createInspectorController({
             <button type="button" class="btn-ghost" id="vitals-ttl-set-btn" style="height:24px;padding:0 8px;font-size:10px;">Set</button>
             <button type="button" class="btn-ghost" id="vitals-ttl-auto-btn" style="height:24px;padding:0 8px;font-size:10px;">Auto</button>
           </div>
+          <div class="insp-row"><span class="insp-field-label">Wake Word</span><button type="button" class="btn-ghost" id="vitals-ww-btn" style="height:22px;padding:0 8px;font-size:10px;color:${ww.enabled ? "var(--emerald)" : "var(--text-secondary)"};">${ww.enabled ? "ON (Kill: Ctrl+Shift+M)" : "OFF (Opt-in)"}</button></div>
+          <div class="ctx-note mono" style="font-size:9.5px;">${escapeHtml(ww.engine || "unavailable")} · ${escapeHtml(ww.note || "")}</div>
           <div class="insp-row"><span class="insp-field-label">Free RAM</span><span class="mono" style="font-size:10.5px;">${o.resources?.ram_free_gb ?? "—"} GB</span></div>
           <div class="insp-row"><span class="insp-field-label">Disk Free</span><span class="mono" style="font-size:10.5px;">${o.resources?.disk_free_gb ?? 0} GB</span></div>
         </div>
         <button type="button" class="btn-primary-sm" id="vitals-heal-btn">Run Self-Heal &amp; Backup</button>
         <div id="vitals-heal-log" class="ctx-note"></div>`;
+      $("vitals-ww-btn")?.addEventListener("click", async () => {
+        const next = !ww.enabled;
+        const { ok: wOk, data: wData } = await fetchJson("/api/vitals/wake-word", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: next }),
+        });
+        if (!wOk) return showToast(wData?.error || "Wake-word toggle blocked", "error");
+        showToast(next ? `Wake-word enabled (${wData.engine})` : "Wake-word killed (OFF)", "ok");
+        refreshInspectorTab();
+      });
       $("vitals-adaptive-btn")?.addEventListener("click", async () => {
         const next = !adaptiveOn;
         const { ok: tOk } = await fetchJson("/api/vitals/adaptive-routing", {

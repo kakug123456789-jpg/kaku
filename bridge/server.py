@@ -376,6 +376,10 @@ class StudyCacheOverrideRequest(BaseModel):
     ttl_s: Optional[float] = Field(default=None, ge=10.0, le=86400.0)
 
 
+class WakeWordToggleRequest(BaseModel):
+    enabled: bool
+
+
 def _require_capability(capability: str) -> Optional[JSONResponse]:
     if not agent:
         return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready."})
@@ -765,6 +769,39 @@ async def api_set_study_cache_ttl(req: StudyCacheOverrideRequest):
         return JSONResponse(status_code=503, content={"ok": False, "error": "Study engine not ready."})
     agent.study.set_ttl_override(req.ttl_s)
     return {"ok": True, "study_cache": agent.study.get_cache_stats()}
+
+
+@app.get("/api/vitals/wake-word")
+async def api_get_wake_word_status():
+    """Returns honest wake-word activation state (never silently always-on)."""
+    if not agent or not getattr(agent, "wake_word", None):
+        return {
+            "ok": True,
+            "enabled": False,
+            "engine": "unavailable",
+            "model_loaded": False,
+            "openwakeword_installed": False,
+            "onnxruntime_installed": False,
+            "kill_switch": "Ctrl+Shift+M",
+            "note": "Agent not ready.",
+        }
+    return {"ok": True, **agent.wake_word.get_status()}
+
+
+@app.post("/api/vitals/wake-word")
+async def api_set_wake_word(req: WakeWordToggleRequest):
+    """Explicit opt-in toggle for wake-word gating (Modes 2/3 only; kill switch always allowed)."""
+    if not agent or not getattr(agent, "wake_word", None):
+        return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready."})
+    if req.enabled and agent.mode_manager.active_mode_id not in (2, 3):
+        return JSONResponse(
+            status_code=403,
+            content={"ok": False, "error": "Wake-word activation is opt-in for Mode 2 (Assistant) or Mode 3 (Scholar) only."},
+        )
+    agent.wake_word.set_enabled(req.enabled)
+    if getattr(agent, "memory", None):
+        agent.memory.set_preference("wake_word_enabled", "on" if req.enabled else "off")
+    return {"ok": True, **agent.wake_word.get_status()}
 
 
 @app.get("/api/telemetry")

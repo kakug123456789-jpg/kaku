@@ -1493,6 +1493,15 @@ function bindEvents() {
       navigator.clipboard?.writeText(state.lastAssistantReply).then(() => showToast("Copied last reply", "ok")).catch(() => {});
       return;
     }
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "m") {
+      e.preventDefault();
+      fetchJson("/api/vitals/wake-word", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: false }),
+      }).then(() => showToast("Wake-word listening OFF (Ctrl+Shift+M)", "ok")).catch(() => {});
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") { e.preventDefault(); $("rail-toggle-btn")?.click(); return; }
     if (e.key === "Escape") {
       if (!$("guide-backdrop")?.classList.contains("hidden")) return $("guide-backdrop")?.classList.add("hidden");
