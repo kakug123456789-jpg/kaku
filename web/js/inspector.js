@@ -128,6 +128,10 @@ export function createInspectorController({
       const rtLabel = rt.selected_model
         ? `${rt.tier || "normal"} → ${rt.selected_model} (${(rt.source || "default").replace(/_/g, " ")})`
         : "awaiting query";
+      const vad = o.ears?.vad || {};
+      const vadText = vad.threshold != null
+        ? `${vad.threshold} RMS · ${vad.mode || "adaptive"}${vad.ambient_rms != null ? ` (floor ${vad.ambient_rms})` : ""}`
+        : "standby";
       const tone = data.score >= 80 ? "var(--emerald)" : data.score >= 50 ? "var(--amber)" : "var(--danger)";
       body.innerHTML = `
         <div class="insp-card">
@@ -140,6 +144,12 @@ export function createInspectorController({
           <div class="ctx-note mono" style="font-size:10px;">${escapeHtml(rtLabel)}</div>
           <div class="insp-row"><span class="insp-field-label">GPU VRAM</span><span class="mono" style="font-size:10.5px;">${escapeHtml(gpuStr)}</span></div>
           <div class="insp-row"><span class="insp-field-label">Ears / STT</span><span class="mono" style="font-size:10.5px;">${escapeHtml(o.ears?.stt_device || "standby")} · ${o.ears?.audio_nodes ?? 0} node</span></div>
+          <div class="insp-row"><span class="insp-field-label">VAD Gate</span><span class="mono" style="font-size:10px;">${escapeHtml(vadText)}</span></div>
+          <div class="insp-row" style="gap:6px;">
+            <input type="number" class="insp-input" id="vitals-vad-input" min="45" max="1800" step="5" placeholder="Auto (45–1800)" value="${vad.override ?? ""}" style="height:24px;font-size:10.5px;" />
+            <button type="button" class="btn-ghost" id="vitals-vad-set-btn" style="height:24px;padding:0 8px;font-size:10px;">Set</button>
+            <button type="button" class="btn-ghost" id="vitals-vad-auto-btn" style="height:24px;padding:0 8px;font-size:10px;">Auto</button>
+          </div>
           <div class="insp-row"><span class="insp-field-label">Watchdog</span><span class="mono" style="font-size:10.5px;">${o.ears?.watchdog_recoveries ?? 0} recoveries</span></div>
           <div class="insp-row"><span class="insp-field-label">Voice (TTS)</span><span class="mono" style="font-size:10.5px;">${o.voice?.ok ? "READY" : "MISSING"} · WASAPI</span></div>
           <div class="insp-row"><span class="insp-field-label">Memory (DB)</span><span class="mono" style="font-size:10.5px;">${escapeHtml(o.memory?.integrity || "?")} · ${escapeHtml(o.memory?.journal_mode || "")}</span></div>
@@ -157,6 +167,26 @@ export function createInspectorController({
         });
         showToast(tOk ? `Adaptive routing ${next ? "enabled" : "disabled"}` : "Update failed", tOk ? "ok" : "error");
         if (tOk) refreshInspectorTab();
+      });
+      $("vitals-vad-set-btn")?.addEventListener("click", async () => {
+        const raw = Number($("vitals-vad-input")?.value);
+        if (!Number.isFinite(raw) || raw < 45 || raw > 1800) return showToast("Enter 45–1800 RMS", "error");
+        const { ok: vOk } = await fetchJson("/api/vitals/vad", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ override: raw }),
+        });
+        showToast(vOk ? `VAD locked to ${raw} RMS` : "VAD update failed", vOk ? "ok" : "error");
+        if (vOk) refreshInspectorTab();
+      });
+      $("vitals-vad-auto-btn")?.addEventListener("click", async () => {
+        const { ok: vOk } = await fetchJson("/api/vitals/vad", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ override: null }),
+        });
+        showToast(vOk ? "VAD set to adaptive auto" : "VAD update failed", vOk ? "ok" : "error");
+        if (vOk) refreshInspectorTab();
       });
       $("vitals-heal-btn")?.addEventListener("click", async () => {
         const btn = $("vitals-heal-btn");

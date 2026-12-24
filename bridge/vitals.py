@@ -215,6 +215,7 @@ async def collect_vitals(
                 "stt_device": stt_device or "standby",
                 "turn_age_s": round(turn_age_s, 1),
                 "watchdog_recoveries": getattr(audio_pipeline, "watchdog_recoveries", 0),
+                "vad": audio_pipeline.get_vad_status() if hasattr(audio_pipeline, "get_vad_status") else {},
             },
             "voice": {"ok": tts_ready, "backend": "WASAPI / MME"},
             "memory": mem_health,

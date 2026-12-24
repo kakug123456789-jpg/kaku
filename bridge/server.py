@@ -354,6 +354,10 @@ class AdaptiveRoutingRequest(BaseModel):
     enabled: bool
 
 
+class VadOverrideRequest(BaseModel):
+    override: Optional[float] = Field(default=None, ge=45.0, le=1800.0)
+
+
 def _require_capability(capability: str) -> Optional[JSONResponse]:
     if not agent:
         return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready."})
@@ -721,6 +725,13 @@ async def api_set_adaptive_routing(req: AdaptiveRoutingRequest):
     else:
         enabled = bool(req.enabled)
     return {"ok": True, "adaptive_routing_enabled": enabled}
+
+
+@app.post("/api/vitals/vad")
+async def api_set_vad_override(req: VadOverrideRequest):
+    """Sets or clears (null) a manual mic VAD speech threshold override."""
+    audio_pipeline.vad.set_override(req.override)
+    return {"ok": True, "vad": audio_pipeline.get_vad_status()}
 
 
 @app.get("/api/telemetry")

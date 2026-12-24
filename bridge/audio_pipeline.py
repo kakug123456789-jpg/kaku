@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
+import os
 import time
 from collections import deque
-from typing import Any, Awaitable, Callable, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 import numpy as np
 
@@ -21,10 +23,123 @@ logger = logging.getLogger("KakuBridge")
 
 MAX_BUFFER_SIZE = 5 * 1024 * 1024   # 5 MB safety cap
 MAX_SPEECH_DURATION_S = 30.0
-BASE_SPEECH_THRESHOLD = 95.0        # Calibrated for quiet Intel SST laptop mics (~5 RMS floor)
+BASE_SPEECH_THRESHOLD = 95.0        # Default fallback calibrated for Intel SST laptop mics
+MIN_ADAPTIVE_THRESHOLD = 45.0       # Quiet studio/headset floor (can tune lower than 95.0)
 MAX_ADAPTIVE_THRESHOLD = 1800.0
 MAX_SILENCE_BYTES = 22400           # ~700ms pause prevents cutting off after 'Hey Kaku...'
 MIN_SPEECH_BYTES = 8000             # ~250ms minimum valid speech
+
+
+class AdaptiveVADThreshold:
+    """
+    Rolling ambient-noise calibrator using an initial N-frame calibration window
+    followed by an exponential moving average (EMA). Overridable via env or runtime API.
+    """
+
+    def __init__(
+        self,
+        *,
+        base_threshold: float = BASE_SPEECH_THRESHOLD,
+        min_threshold: float = MIN_ADAPTIVE_THRESHOLD,
+        max_threshold: float = MAX_ADAPTIVE_THRESHOLD,
+        calibration_frames: int = 30,
+        ema_alpha: float = 0.04,
+        snr_multiplier: float = 3.2,
+        headroom: float = 25.0,
+    ):
+        self.base_threshold = float(base_threshold)
+        self.min_threshold = float(min_threshold)
+        self.max_threshold = float(max_threshold)
+        self.calibration_frames = max(1, int(calibration_frames))
+        self.ema_alpha = min(0.5, max(0.005, float(ema_alpha)))
+        self.snr_multiplier = max(1.5, float(snr_multiplier))
+        self.headroom = max(0.0, float(headroom))
+
+        self._calib_samples: List[float] = []
+        self.ambient_ema: Optional[float] = None
+        self.calibrated: bool = False
+        self.last_rms: float = 0.0
+        self.manual_override: Optional[float] = self._read_env_override()
+
+    @staticmethod
+    def _read_env_override() -> Optional[float]:
+        raw = (os.environ.get("KAKU_VAD_THRESHOLD_OVERRIDE") or "").strip()
+        if not raw:
+            return None
+        try:
+            val = float(raw)
+            return val if math.isfinite(val) and val > 0 else None
+        except ValueError:
+            return None
+
+    @staticmethod
+    def is_auto_enabled() -> bool:
+        raw = (os.environ.get("KAKU_VAD_AUTO_CALIBRATE") or "1").strip().lower()
+        return raw not in ("0", "false", "off", "no")
+
+    def set_override(self, value: Optional[float]) -> Optional[float]:
+        if value is None:
+            self.manual_override = None
+            return None
+        val = float(value)
+        if not math.isfinite(val) or val <= 0:
+            self.manual_override = None
+            return None
+        self.manual_override = max(self.min_threshold, min(self.max_threshold, val))
+        return self.manual_override
+
+    def observe_ambient(self, rms: float) -> None:
+        """Records a non-speech RMS sample to calibrate and track the ambient noise floor."""
+        if not isinstance(rms, (int, float)) or not math.isfinite(rms) or rms < 0:
+            return
+        self.last_rms = float(rms)
+        if not self.calibrated:
+            if rms < self.max_threshold * 0.5:
+                self._calib_samples.append(float(rms))
+            if len(self._calib_samples) >= self.calibration_frames:
+                ordered = sorted(self._calib_samples)
+                # Use 60th percentile to stay resilient against occasional brief clicks
+                idx = min(len(ordered) - 1, int(len(ordered) * 0.6))
+                self.ambient_ema = ordered[idx]
+                self.calibrated = True
+                self._calib_samples.clear()
+            return
+        if self.ambient_ema is None:
+            self.ambient_ema = float(rms)
+        else:
+            # Clamp single spike influence so sudden coughs/clicks don't blow up noise floor
+            capped = min(float(rms), max(self.ambient_ema * 2.5, self.base_threshold))
+            self.ambient_ema = (1.0 - self.ema_alpha) * self.ambient_ema + self.ema_alpha * capped
+
+    def current_threshold(self) -> float:
+        if self.manual_override is not None:
+            return self.manual_override
+        if not self.is_auto_enabled():
+            return self.base_threshold
+        if self.ambient_ema is None:
+            # Use partial calibration average if available; otherwise static fallback
+            if self._calib_samples:
+                avg = sum(self._calib_samples) / len(self._calib_samples)
+                return min(self.max_threshold, max(self.min_threshold, avg * self.snr_multiplier + self.headroom))
+            return self.base_threshold
+        raw = self.ambient_ema * self.snr_multiplier + self.headroom
+        return min(self.max_threshold, max(self.min_threshold, raw))
+
+    def snapshot(self) -> Dict[str, Any]:
+        mode = (
+            "override"
+            if self.manual_override is not None
+            else ("disabled" if not self.is_auto_enabled() else ("adaptive" if self.calibrated else "calibrating"))
+        )
+        return {
+            "mode": mode,
+            "threshold": round(self.current_threshold(), 1),
+            "base_threshold": round(self.base_threshold, 1),
+            "ambient_rms": round(self.ambient_ema, 1) if self.ambient_ema is not None else None,
+            "calibrated": self.calibrated,
+            "calibration_progress": f"{len(self._calib_samples)}/{self.calibration_frames}" if not self.calibrated else "done",
+            "override": round(self.manual_override, 1) if self.manual_override is not None else None,
+        }
 
 
 class AudioPipeline:
@@ -50,6 +165,10 @@ class AudioPipeline:
         self._active_turn_task: Optional[asyncio.Task] = None
         self._barge_probe_in_flight: bool = False
         self._post_interrupt_grace_until: float = 0.0
+        self.vad = AdaptiveVADThreshold()
+
+    def get_vad_status(self) -> Dict[str, Any]:
+        return self.vad.snapshot()
 
     def current_turn_age_s(self) -> float:
         if not self.turn_in_progress or not self.turn_started_at:
@@ -267,8 +386,6 @@ class AudioPipeline:
         silence_bytes = 0
         is_speaking = False
         speech_start_time: Optional[float] = None
-        ambient_rms_window: deque[float] = deque(maxlen=40)
-        ambient_sum = 0.0
 
         barge_buffer = bytearray()
         barge_pre_roll: deque[bytes] = deque(maxlen=4)
@@ -300,11 +417,7 @@ class AudioPipeline:
                 s64 = samples.astype(np.int64, copy=False)
                 rms = float(np.sqrt(np.dot(s64, s64) / s64.size))
 
-                if ambient_rms_window:
-                    ambient_avg = ambient_sum / len(ambient_rms_window)
-                    speech_threshold = min(MAX_ADAPTIVE_THRESHOLD, max(BASE_SPEECH_THRESHOLD, ambient_avg * 3.2))
-                else:
-                    speech_threshold = BASE_SPEECH_THRESHOLD
+                speech_threshold = self.vad.current_threshold()
 
                 now = time.time()
                 if self.turn_in_progress or now < self.ignore_audio_until:
@@ -380,10 +493,7 @@ class AudioPipeline:
                     silence_bytes += len(chunk)
                 else:
                     pre_roll.append(chunk)
-                    if len(ambient_rms_window) == ambient_rms_window.maxlen:
-                        ambient_sum -= ambient_rms_window[0]
-                    ambient_rms_window.append(rms)
-                    ambient_sum += rms
+                    self.vad.observe_ambient(rms)
 
                 should_flush = False
                 flush_reason = ""
