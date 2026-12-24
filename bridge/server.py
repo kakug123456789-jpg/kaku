@@ -528,7 +528,13 @@ async def api_set_mode_model(req: ModeModelRequest):
     if not agent:
         return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready yet."})
     try:
+        prev_model = agent.mode_manager.get_model_for_mode(req.mode)
         effective = agent.mode_manager.set_mode_model(req.mode, req.model)
+        if req.model.strip() and effective != prev_model and getattr(agent, "memory", None) is not None:
+            try:
+                agent.memory.record_mode_model_switch(req.mode, prev_model, effective)
+            except Exception:
+                pass
         metrics.status_cache["ts"] = 0.0
         if req.mode == agent.mode_manager.active_mode_id:
             metrics.status_cache["llm_model"] = effective

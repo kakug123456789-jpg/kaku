@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from brain.memory.memory_manager import INTERNAL_PREF_KEYS
+from brain.modes.mode_manager import MODE_SPECS
 from bridge.media import index_workspace_notes
 
 router = APIRouter()
@@ -23,6 +24,11 @@ class MemoryIndexRequest(BaseModel):
 class MemoryFactRequest(BaseModel):
     key: str = Field(..., min_length=1, max_length=64)
     value: str = Field(..., min_length=1, max_length=400)
+
+
+class NudgeDismissRequest(BaseModel):
+    mode: int = Field(..., ge=1, le=4)
+    model: str = Field(..., min_length=1, max_length=120)
 
 
 def _srv():
@@ -85,3 +91,34 @@ async def api_delete_memory_fact(key: str):
     if not deleted:
         return JSONResponse(status_code=404, content={"ok": False, "error": "Memory fact not found."})
     return {"ok": True, "facts": agent.memory.list_user_facts()}
+
+
+@router.get("/api/memory/usage-nudges")
+async def api_get_usage_nudges():
+    agent = _srv().agent
+    if not agent or not getattr(agent, "memory", None):
+        return {"ok": True, "counts": [], "suggestions": [], "min_switches": 5}
+    defaults = {mid: spec.primary_model for mid, spec in MODE_SPECS.items()}
+    summary = agent.memory.get_mode_usage_summary(
+        current_overrides=getattr(agent.mode_manager, "model_overrides", {}),
+        mode_defaults=defaults,
+    )
+    return {"ok": True, **summary}
+
+
+@router.post("/api/memory/usage-nudges/dismiss")
+async def api_dismiss_usage_nudge(req: NudgeDismissRequest):
+    agent = _srv().agent
+    if not agent or not getattr(agent, "memory", None):
+        return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready."})
+    agent.memory.dismiss_mode_nudge(req.mode, req.model)
+    return {"ok": True}
+
+
+@router.post("/api/memory/usage-nudges/reset")
+async def api_reset_usage_nudges():
+    agent = _srv().agent
+    if not agent or not getattr(agent, "memory", None):
+        return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready."})
+    agent.memory.reset_mode_usage()
+    return {"ok": True}

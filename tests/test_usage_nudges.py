@@ -1,0 +1,66 @@
+"""Unit tests for local SQLite usage-pattern learning & dismissible nudges (Item 8)."""
+
+import os
+import tempfile
+import unittest
+
+from brain.memory.memory_manager import MemoryManager
+
+
+class TestUsagePatternNudges(unittest.TestCase):
+    def test_empty_and_corrupt_state_returns_no_suggestions(self):
+        with tempfile.TemporaryDirectory() as td:
+            mem = MemoryManager(db_path=os.path.join(td, "u.sqlite"))
+            res = mem.get_mode_usage_summary(current_overrides={}, mode_defaults={1: "llama3.2:3b"})
+            self.assertEqual(res["suggestions"], [])
+            self.assertEqual(res["counts"], [])
+
+            # Corrupt dismissed list degrades gracefully
+            mem.set_preference("dismissed_mode_nudges", "{not-json")
+            self.assertEqual(mem._get_dismissed_nudges(), set())
+
+    def test_threshold_override_respect_dismissal_and_reset(self):
+        with tempfile.TemporaryDirectory() as td:
+            mem = MemoryManager(db_path=os.path.join(td, "u2.sqlite"))
+            defaults = {2: "llama3.2:3b", 3: "gemma4:e4b"}
+
+            # 4 switches < threshold 5 -> no nudge
+            for _ in range(4):
+                mem.record_mode_model_switch(2, "llama3.2:3b", "qwen2.5-coder:7b")
+            self.assertEqual(
+                mem.get_mode_usage_summary(min_switches=5, mode_defaults=defaults)["suggestions"],
+                [],
+            )
+
+            # 5th switch triggers suggestion (never auto-applies)
+            mem.record_mode_model_switch(2, "llama3.2:3b", "qwen2.5-coder:7b")
+            summary = mem.get_mode_usage_summary(min_switches=5, mode_defaults=defaults)
+            self.assertEqual(len(summary["suggestions"]), 1)
+            self.assertEqual(summary["suggestions"][0]["suggested_model"], "qwen2.5-coder:7b")
+            self.assertEqual(summary["suggestions"][0]["count"], 5)
+
+            # Respects existing mode_model_overrides (no nudge if already overridden)
+            overridden = mem.get_mode_usage_summary(
+                min_switches=5,
+                current_overrides={2: "qwen2.5-coder:7b"},
+                mode_defaults=defaults,
+            )
+            self.assertEqual(overridden["suggestions"], [])
+
+            # Dismiss persists & stays hidden from user facts list
+            mem.dismiss_mode_nudge(2, "qwen2.5-coder:7b")
+            self.assertEqual(
+                mem.get_mode_usage_summary(min_switches=5, mode_defaults=defaults)["suggestions"],
+                [],
+            )
+            self.assertFalse(any(f["key"] == "dismissed_mode_nudges" for f in mem.list_user_facts()))
+
+            # Reset clears history and dismissed state
+            mem.reset_mode_usage()
+            reset_summary = mem.get_mode_usage_summary(min_switches=5, mode_defaults=defaults)
+            self.assertEqual(reset_summary["counts"], [])
+            self.assertEqual(reset_summary["suggestions"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -29,6 +29,11 @@ export function createModelPickerController({
     $("engine-pill")?.classList.remove("open");
   }
 
+  async function loadNudges() {
+    const { ok, data } = await fetchJson("/api/memory/usage-nudges").catch(() => ({ ok: false, data: {} }));
+    state.usageSuggestions = (ok && Array.isArray(data.suggestions)) ? data.suggestions : [];
+  }
+
   async function openModelPopover(modeId = null) {
     state.modelPopoverModeId = modeId || state.activeMode?.id || 1;
     state.modelPopoverOpen = true;
@@ -36,10 +41,9 @@ export function createModelPickerController({
     $("engine-pill")?.classList.add("open");
     $("model-popover")?.classList.remove("hidden");
     renderModelPopover();
-    if (!state.chatModels.length) {
-      await loadModels();
-      if (state.modelPopoverOpen) renderModelPopover();
-    }
+    if (!state.chatModels.length) await loadModels();
+    await loadNudges();
+    if (state.modelPopoverOpen) renderModelPopover();
   }
 
   async function chooseModeModel(modeId, modelName) {
@@ -111,6 +115,17 @@ export function createModelPickerController({
       )
       .join("");
 
+    const suggestion = (state.usageSuggestions || []).find((s) => s.mode_id === targetMode.id);
+    const nudgeHtml = suggestion
+      ? `<div class="insp-card" style="margin:8px 10px 0;padding:8px 10px;border-color:rgba(56,189,248,0.35);">
+          <div class="ctx-note" style="color:var(--text-primary);">Switched Mode ${suggestion.mode_id} to <code class="mono">${escapeHtml(suggestion.suggested_model)}</code> ${suggestion.count}× — set as default?</div>
+          <div class="code-header-actions" style="margin-top:6px;">
+            <button type="button" class="btn-primary-sm" id="mp-nudge-apply" style="height:24px;padding:0 10px;">Set Default</button>
+            <button type="button" class="btn-ghost" id="mp-nudge-dismiss" style="height:24px;padding:0 10px;">Dismiss</button>
+          </div>
+        </div>`
+      : "";
+
     pop.innerHTML = `
       <div class="mp-header">
         <div>
@@ -121,11 +136,30 @@ export function createModelPickerController({
         <button type="button" class="btn-icon" id="mp-close-btn" title="Close" style="width:25px;height:25px;">${icon("close", 12)}</button>
       </div>
       <div class="mp-mode-tabs">${modeTabs}</div>
+      ${nudgeHtml}
       <div class="mp-list">${cards}</div>
       ${bgHtml}`;
 
     $("mp-close-btn")?.addEventListener("click", closeModelPopover);
     $("mp-reset-btn")?.addEventListener("click", () => chooseModeModel(targetMode.id, ""));
+    $("mp-nudge-apply")?.addEventListener("click", async () => {
+      await fetchJson("/api/memory/usage-nudges/dismiss", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: suggestion.mode_id, model: suggestion.suggested_model }),
+      });
+      state.usageSuggestions = (state.usageSuggestions || []).filter((s) => s !== suggestion);
+      await chooseModeModel(suggestion.mode_id, suggestion.suggested_model);
+    });
+    $("mp-nudge-dismiss")?.addEventListener("click", async () => {
+      await fetchJson("/api/memory/usage-nudges/dismiss", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: suggestion.mode_id, model: suggestion.suggested_model }),
+      });
+      state.usageSuggestions = (state.usageSuggestions || []).filter((s) => s !== suggestion);
+      renderModelPopover();
+    });
     pop.querySelectorAll("[data-mp-mode]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.modelPopoverModeId = Number(btn.getAttribute("data-mp-mode"));

@@ -152,6 +152,18 @@ class MemoryManager:
             cursor.execute(
                 "CREATE INDEX IF NOT EXISTS idx_conv_session_id ON conversation_history(session_id)"
             )
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS mode_usage_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    mode_id INTEGER NOT NULL,
+                    from_model TEXT NOT NULL,
+                    to_model TEXT NOT NULL,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_mode_usage_mode ON mode_usage_events(mode_id)"
+            )
             cursor.execute(
                 "CREATE INDEX IF NOT EXISTS idx_semantic_ref ON semantic_memory(source_type, source_ref)"
             )
@@ -712,6 +724,93 @@ class MemoryManager:
         }
         logger.debug("📊 Memory stats: %s", stats)
         return stats
+
+    # ── Local Mode Usage-Pattern Learning (zero external telemetry) ────────
+
+    def record_mode_model_switch(self, mode_id: int, from_model: str, to_model: str) -> None:
+        """Records a manual mode/model switch locally in SQLite for optional default nudges."""
+        src = (from_model or "").strip()
+        dst = (to_model or "").strip()
+        if not isinstance(mode_id, int) or mode_id < 1 or not dst or src == dst:
+            return
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO mode_usage_events (mode_id, from_model, to_model) VALUES (?, ?, ?)",
+                (mode_id, src[:120], dst[:120]),
+            )
+
+    def _get_dismissed_nudges(self) -> set[str]:
+        raw = self.get_preference("dismissed_mode_nudges")
+        if not raw:
+            return set()
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, list):
+                return {str(x) for x in parsed if isinstance(x, str)}
+        except Exception:
+            pass
+        return set()
+
+    def dismiss_mode_nudge(self, mode_id: int, model: str) -> None:
+        """Marks a mode/model default nudge as dismissed so it is only shown once."""
+        clean = (model or "").strip()
+        if not clean:
+            return
+        dismissed = self._get_dismissed_nudges()
+        dismissed.add(f"{int(mode_id)}:{clean}")
+        self.set_preference("dismissed_mode_nudges", json.dumps(sorted(dismissed)))
+
+    def reset_mode_usage(self) -> None:
+        """Clears local mode switch history and dismissed nudges."""
+        with self._connect() as conn:
+            conn.execute("DELETE FROM mode_usage_events")
+            conn.execute("DELETE FROM user_preferences WHERE key = 'dismissed_mode_nudges'")
+
+    def get_mode_usage_summary(
+        self,
+        *,
+        min_switches: int = 5,
+        current_overrides: Optional[Dict[int, str]] = None,
+        mode_defaults: Optional[Dict[int, str]] = None,
+    ) -> Dict[str, object]:
+        """Summarizes local switch frequencies and suggests (never auto-applies) new defaults."""
+        overrides = current_overrides or {}
+        defaults = mode_defaults or {}
+        dismissed = self._get_dismissed_nudges()
+        threshold = max(1, int(min_switches))
+
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT mode_id, to_model, COUNT(*) AS cnt "
+                "FROM mode_usage_events "
+                "GROUP BY mode_id, to_model "
+                "ORDER BY mode_id ASC, cnt DESC"
+            ).fetchall()
+
+        counts: List[Dict[str, object]] = []
+        top_by_mode: Dict[int, tuple[str, int]] = {}
+        for mode_id, to_model, cnt in rows:
+            counts.append({"mode_id": int(mode_id), "model": str(to_model), "count": int(cnt)})
+            if int(mode_id) not in top_by_mode:
+                top_by_mode[int(mode_id)] = (str(to_model), int(cnt))
+
+        suggestions: List[Dict[str, object]] = []
+        for mode_id, (model, cnt) in sorted(top_by_mode.items()):
+            if cnt < threshold:
+                continue
+            effective = overrides.get(mode_id) or defaults.get(mode_id, "")
+            if model == effective:
+                continue
+            if f"{mode_id}:{model}" in dismissed:
+                continue
+            suggestions.append({
+                "mode_id": mode_id,
+                "suggested_model": model,
+                "current_model": effective,
+                "count": cnt,
+            })
+
+        return {"counts": counts, "suggestions": suggestions, "min_switches": threshold}
 
     def health_check(self) -> Dict[str, object]:
         """Runs a fast non-blocking SQLite WAL integrity probe."""

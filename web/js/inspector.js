@@ -407,6 +407,9 @@ export function createInspectorController({
       : "pure cosine";
     const factsRes = await fetchJson("/api/memory/facts").catch(() => ({ ok: false, data: { facts: [] } }));
     const facts = (factsRes.ok && factsRes.data?.facts) || [];
+    const nudgeRes = await fetchJson("/api/memory/usage-nudges").catch(() => ({ ok: false, data: { counts: [], suggestions: [] } }));
+    const usageCounts = (nudgeRes.ok && nudgeRes.data?.counts) || [];
+    const usageSuggestions = (nudgeRes.ok && nudgeRes.data?.suggestions) || [];
     body.innerHTML = `
       <div class="insp-card">
         <div class="insp-row"><span class="insp-field-label">Embed Model</span><span class="mono" style="font-size:10.5px;">${escapeHtml(state.status?.embedding_model || "nomic-embed-text:v1.5")}</span></div>
@@ -436,7 +439,24 @@ export function createInspectorController({
         <span class="insp-field-label">Index Local Notes</span>
         <input type="text" class="insp-input" id="rag-path" placeholder="Optional path (defaults to projects)" />
         <button type="button" class="btn-primary-sm" id="rag-index-btn">Run Semantic Indexing</button>
+      </div>
+      <div class="insp-card">
+        <div class="insp-row">
+          <span class="insp-field-label">Learned Mode Patterns</span>
+          ${usageCounts.length ? `<button type="button" class="btn-ghost" id="usage-reset-btn" style="height:22px;padding:0 8px;font-size:10px;">Reset</button>` : ""}
+        </div>
+        ${
+          usageCounts.length
+            ? usageCounts.slice(0, 6).map((c) => `<div class="insp-row"><span class="mono" style="font-size:10px;">M${c.mode_id} → ${escapeHtml(c.model)}</span><span class="mono" style="font-size:10px;color:var(--text-muted);">${c.count}×</span></div>`).join("")
+            : `<span class="ctx-note">No local model-switch patterns recorded yet.</span>`
+        }
+        ${usageSuggestions.length ? `<div class="ctx-note" style="color:var(--accent);">${usageSuggestions.length} pending default suggestion(s) in Model Picker.</div>` : ""}
       </div>`;
+    $("usage-reset-btn")?.addEventListener("click", async () => {
+      const { ok } = await fetchJson("/api/memory/usage-nudges/reset", { method: "POST" });
+      showToast(ok ? "Usage patterns cleared" : "Reset failed", ok ? "ok" : "error");
+      if (ok) refreshInspectorTab();
+    });
     $("fact-add-btn")?.addEventListener("click", async () => {
       const key = $("fact-key").value.trim();
       const value = $("fact-val").value.trim();
