@@ -428,6 +428,8 @@ export function createInspectorController({
     const goals = (goalsRes.ok && goalsRes.data?.goals) || [];
     const remRes = await fetchJson("/api/goals/reminders/status").catch(() => ({ ok: false, data: { enabled: true } }));
     const remOn = remRes.ok ? remRes.data?.enabled !== false : true;
+    const plansRes = await fetchJson("/api/plans").catch(() => ({ ok: false, data: { plans: [] } }));
+    const plans = (plansRes.ok && plansRes.data?.plans) || [];
     if (isStale()) return;
     body.innerHTML = `
       <div class="insp-card">
@@ -474,6 +476,28 @@ export function createInspectorController({
         <div class="insp-row"><span class="insp-field-label">RAG Rerank</span><span class="mono" style="font-size:9.8px;color:var(--text-secondary);">${escapeHtml(ragText)}</span></div>
       </div>
       <div class="insp-card">
+        <span class="insp-field-label">Task Plans (${plans.length})</span>
+        ${
+          plans.length
+            ? plans.slice(0, 4).map((p) => {
+                const stepsHtml = (p.steps || []).map((st, idx) => `<div class="mono" style="font-size:10px;color:${st.status === "done" ? "var(--emerald)" : st.status === "failed" ? "var(--danger-text)" : "var(--text-secondary)"};">${idx + 1}. [${escapeHtml(st.status)}] ${escapeHtml(st.title)}</div>`).join("");
+                const canApprove = p.status === "proposed";
+                const canStep = ["approved", "running", "paused"].includes(p.status) && p.current_step < (p.steps || []).length;
+                return `<div class="goal-row">
+                  <div class="insp-row"><span class="mono" style="font-size:10px;color:var(--accent);">${escapeHtml(p.id)} · ${escapeHtml(p.status)}</span><button type="button" class="thread-del-btn" style="opacity:0.85;" data-del-plan="${escapeHtml(p.id)}" title="Delete plan">${icon("close", 11)}</button></div>
+                  ${stepsHtml}
+                  <div class="code-header-actions" style="margin-top:4px;">
+                    ${canApprove ? `<button type="button" class="btn-primary-sm" style="height:24px;padding:0 8px;" data-approve-plan="${escapeHtml(p.id)}">Approve</button>` : ""}
+                    ${canApprove ? `<button type="button" class="btn-ghost" style="height:24px;padding:0 8px;" data-edit-plan="${escapeHtml(p.id)}">Edit</button>` : ""}
+                    ${canStep ? `<button type="button" class="btn-primary-sm" style="height:24px;padding:0 8px;" data-step-plan="${escapeHtml(p.id)}">${p.status === "paused" ? "Resume" : "Next Step"}</button>` : ""}
+                    ${p.status !== "cancelled" && p.status !== "completed" ? `<button type="button" class="btn-ghost" style="height:24px;padding:0 8px;" data-cancel-plan="${escapeHtml(p.id)}">Cancel</button>` : ""}
+                  </div>
+                </div>`;
+              }).join("")
+            : `<span class="ctx-note">Multi-step Builder requests propose an editable plan here before touching files.</span>`
+        }
+      </div>
+      <div class="insp-card">
         <span class="insp-field-label">Saved Memories (${facts.length})</span>
         <div class="insp-list" id="mem-facts-list">
           ${
@@ -507,6 +531,53 @@ export function createInspectorController({
         }
         ${usageSuggestions.length ? `<div class="ctx-note" style="color:var(--accent);">${usageSuggestions.length} pending default suggestion(s) in Model Picker.</div>` : ""}
       </div>`;
+    body.querySelectorAll("[data-approve-plan]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const pid = btn.getAttribute("data-approve-plan");
+        const { ok } = await fetchJson(`/api/plans/${encodeURIComponent(pid)}/approve`, { method: "POST" });
+        showToast(ok ? "Plan approved" : "Approve failed", ok ? "ok" : "error");
+        if (ok) refreshInspectorTab();
+      });
+    });
+    body.querySelectorAll("[data-edit-plan]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const pid = btn.getAttribute("data-edit-plan");
+        const target = plans.find((x) => x.id === pid);
+        const raw = prompt("Edit steps (one per line):", (target?.steps || []).map((s) => s.title).join("\n"));
+        if (!raw || !raw.trim()) return;
+        const steps = raw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+        const { ok } = await fetchJson(`/api/plans/${encodeURIComponent(pid)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ steps }),
+        });
+        showToast(ok ? "Plan updated" : "Edit failed", ok ? "ok" : "error");
+        if (ok) refreshInspectorTab();
+      });
+    });
+    body.querySelectorAll("[data-step-plan]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const pid = btn.getAttribute("data-step-plan");
+        btn.disabled = true;
+        const { ok, data } = await fetchJson(`/api/plans/${encodeURIComponent(pid)}/step`, { method: "POST" });
+        showToast(ok ? `Completed step ${(data.step_index ?? 0) + 1}` : data.error || "Step paused", ok ? "ok" : "error");
+        refreshInspectorTab();
+      });
+    });
+    body.querySelectorAll("[data-cancel-plan]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const pid = btn.getAttribute("data-cancel-plan");
+        const { ok } = await fetchJson(`/api/plans/${encodeURIComponent(pid)}/cancel`, { method: "POST" });
+        if (ok) refreshInspectorTab();
+      });
+    });
+    body.querySelectorAll("[data-del-plan]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const pid = btn.getAttribute("data-del-plan");
+        const { ok } = await fetchJson(`/api/plans/${encodeURIComponent(pid)}`, { method: "DELETE" });
+        if (ok) refreshInspectorTab();
+      });
+    });
     $("goals-rem-toggle")?.addEventListener("click", async () => {
       const { ok } = await fetchJson("/api/goals/reminders/toggle", {
         method: "POST",

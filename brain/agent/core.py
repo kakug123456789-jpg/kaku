@@ -13,6 +13,7 @@ import os
 from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple
 
 from brain.agent.actions import ActionRouter
+from brain.agent.planner import TaskPlanner
 from brain.agent.prompts import (
     ACTION_TAG_RE,
     INLINE_SPLIT_RE,
@@ -88,6 +89,7 @@ class KakuAgent:
             rag_recency_half_life_days=mem_cfg.rag_recency_half_life_days,
         )
         self.goals = GoalsStore(self.memory)
+        self.planner = TaskPlanner(self.memory)
 
         self.tools = SystemTools()
         self.studio = ProjectStudio()

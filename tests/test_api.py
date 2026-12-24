@@ -249,6 +249,13 @@ class TestBridgeAPI(unittest.TestCase):
             ("POST", "/api/goals"),
             ("PATCH", "/api/goals/{goal_id}"),
             ("DELETE", "/api/goals/{goal_id}"),
+            ("GET", "/api/plans"),
+            ("POST", "/api/plans"),
+            ("PATCH", "/api/plans/{plan_id}"),
+            ("POST", "/api/plans/{plan_id}/approve"),
+            ("POST", "/api/plans/{plan_id}/step"),
+            ("POST", "/api/plans/{plan_id}/cancel"),
+            ("DELETE", "/api/plans/{plan_id}"),
             ("POST", "/api/study/search"),
             ("GET", "/api/tools/apps"),
             ("GET", "/api/studio/files"),
@@ -276,7 +283,7 @@ class TestBridgeAPI(unittest.TestCase):
             elif isinstance(r, APIWebSocketRoute):
                 actual.add(("WS", r.path))
         self.assertEqual(actual, expected)
-        self.assertEqual(len(actual), 52)
+        self.assertEqual(len(actual), 59)
 
 
 if __name__ == "__main__":

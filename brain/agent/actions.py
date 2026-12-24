@@ -15,6 +15,7 @@ import subprocess
 import webbrowser
 from typing import TYPE_CHECKING, List, Optional
 
+from brain.agent.planner import TaskPlanner, is_multistep_builder_request
 from brain.llm.catalog import describe_model
 from brain.memory.date_parse import parse_due_date
 from brain.memory.goals import GoalsStore, detect_goal_intent
@@ -316,6 +317,21 @@ class ActionRouter:
             due_hint = f" (due {due_at.replace('T', ' ')[:16]} UTC)" if due_at else ""
             return f"Add '{pending['text']}'{due_hint} as a goal? (y/n)"
 
+        if ptype == "confirm_plan":
+            planner = getattr(self.agent, "planner", None) or TaskPlanner(self.agent.memory)
+            self.agent.planner = planner
+            plan_id = pending["plan_id"]
+            self._clear_pending()
+            if is_yes or "approve" in words or "start" in words:
+                plan = planner.approve_plan(plan_id)
+                if not plan:
+                    return "Plan no longer exists."
+                return (
+                    f"Plan `{plan_id}` approved. Open **Inspector → Memory → Plans** to run/resume one step at a time, "
+                    f"or say `run next step` for step {plan['current_step'] + 1}."
+                )
+            return None
+
         return None
 
     @staticmethod
@@ -615,6 +631,20 @@ class ActionRouter:
         if any(k in user_lower for k in ("refresh apps", "rescan laptop", "refresh index", "scan apps")):
             ok, err = mm.check_capability("apps")
             return self.agent.tools.refresh_index() if ok else err
+
+        if user_lower in ("brief", "/brief", "goals brief", "show goals brief"):
+            store = getattr(self.agent, "goals", None) or GoalsStore(self.agent.memory)
+            self.agent.goals = store
+            return store.build_briefing() or "No overdue, upcoming, or stale goals right now."
+
+        # Mode 4 (Builder): Propose editable, resumable plan -> confirm -> execute before editing files
+        if mm.current.allow_autopilot and is_multistep_builder_request(cleaned_text):
+            planner = getattr(self.agent, "planner", None) or TaskPlanner(self.agent.memory)
+            self.agent.planner = planner
+            plan = planner.create_plan(cleaned_text, mode_id=mm.active_mode_id)
+            self.agent.pending_clarification = {"type": "confirm_plan", "plan_id": plan["id"]}
+            self.agent.last_options = ["Approve plan", "Cancel"]
+            return TaskPlanner.format_plan_markdown(plan)
 
         if any(k in user_lower for k in ("new topic", "clear chat", "reset chat", "forget previous")):
             self._clear_pending()
