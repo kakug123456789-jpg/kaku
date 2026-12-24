@@ -73,7 +73,7 @@ export function createInspectorController({
           </div>
           ${
             !hasCode
-              ? `<p class="ctx-note" style="margin:10px 0;">Click <strong>Canvas</strong> on any code block in chat to edit, download, or live-preview HTML/SVG artifacts here.</p>`
+              ? `<div class="empty-panel"><div class="empty-panel-icon">${icon("eye", 16)}</div><div class="empty-panel-title">Live Canvas is empty</div><div class="empty-panel-desc">Send any code block to Canvas to edit, download, or live-preview HTML/SVG in a sandboxed frame.</div></div>`
               : state.canvas.view === "preview" && canPreview
               ? `<iframe class="canvas-preview-frame" id="cv-iframe" sandbox="allow-scripts" title="Artifact live preview"></iframe>`
               : `<textarea class="insp-textarea canvas-editor" id="cv-editor">${escapeHtml(state.canvas.code)}</textarea>`
@@ -271,7 +271,7 @@ export function createInspectorController({
           </div>
           <span class="mono" style="font-size:10px;color:var(--text-muted);word-break:break-all;">${escapeHtml(curDir)}</span>
         </div>
-        <div class="insp-list">${entries.length ? entries.map((e) => `<button type="button" class="insp-item" data-file-path="${escapeHtml(e.path)}" data-is-dir="${e.is_dir}"><span class="insp-item-name">${icon(e.is_dir ? "folder" : "file", 13)}<span>${escapeHtml(e.name)}</span></span><span class="mono" style="font-size:10px;color:var(--text-muted);">${e.is_dir ? "DIR" : `${e.size_kb} KB`}</span></button>`).join("") : `<span class="ctx-note">Directory is empty.</span>`}</div>
+        <div class="insp-list">${entries.length ? entries.map((e) => `<button type="button" class="insp-item" data-file-path="${escapeHtml(e.path)}" data-is-dir="${e.is_dir}"><span class="insp-item-name">${icon(e.is_dir ? "folder" : "file", 13)}<span>${escapeHtml(e.name)}</span></span><span class="mono" style="font-size:10px;color:var(--text-muted);">${e.is_dir ? "DIR" : `${e.size_kb} KB`}</span></button>`).join("") : `<div class="empty-panel compact"><div class="empty-panel-icon">${icon("folder", 14)}</div><div class="empty-panel-title">Folder is empty</div><div class="empty-panel-desc">${canWrite ? "Click + File above or switch to Scaffold to create a project." : "No files found in this directory."}</div></div>`}</div>
         <div id="insp-file-preview"></div>`;
 
       $("insp-refresh-files")?.addEventListener("click", refreshInspectorTab);
@@ -428,7 +428,7 @@ export function createInspectorController({
                     (f) => `<div class="insp-item"><span class="insp-item-name" style="flex-direction:column;align-items:flex-start;gap:1px;"><span class="mono" style="font-size:9.5px;color:var(--accent);">${escapeHtml(f.key)}</span><span style="font-size:11.5px;white-space:normal;">${escapeHtml(f.value)}</span></span><button type="button" class="thread-del-btn" style="opacity:0.85;" data-del-fact="${escapeHtml(f.key)}" title="Forget">${icon("close", 11)}</button></div>`
                   )
                   .join("")
-              : `<span class="ctx-note">No saved facts yet. Say "remember that ..." in chat or add one below.</span>`
+              : `<div class="empty-panel compact"><div class="empty-panel-icon">${icon("database", 14)}</div><div class="empty-panel-title">No saved memories</div><div class="empty-panel-desc">Say “remember that …” in chat or add a fact below for long-term recall.</div></div>`
           }
         </div>
         <input type="text" class="insp-input" id="fact-key" placeholder="Label (e.g. goal, major)" />

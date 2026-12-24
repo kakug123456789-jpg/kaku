@@ -1521,6 +1521,56 @@ textarea:disabled {
   cursor: not-allowed;
 }
 
+/* Deliberate Empty States (Canvas, Files, Threads, Memory) */
+.empty-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: var(--sp-2);
+  padding: var(--sp-5) var(--sp-3);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.015);
+  color: var(--text-secondary);
+}
+
+.empty-panel.compact {
+  padding: var(--sp-3) var(--sp-2);
+  gap: var(--sp-1);
+}
+
+.empty-panel-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-md);
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  border: 1px solid var(--border-accent);
+  color: var(--mode-accent, var(--accent));
+}
+
+.empty-panel.compact .empty-panel-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-sm);
+}
+
+.empty-panel-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.empty-panel-desc {
+  font-size: var(--fs-xs);
+  line-height: var(--lh-normal);
+  color: var(--text-muted);
+  max-width: 240px;
+}
+
 /* Mobile & Compact Screens */
 @media (max-width: 1080px) {
   .cap-strip { display: none; }

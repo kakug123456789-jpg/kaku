@@ -32,7 +32,9 @@ export function createThreadsController({
       ? state.sessions.filter((s) => String(s.title || "").toLowerCase().includes(q))
       : state.sessions;
     if (!visible.length) {
-      el.innerHTML = `<div class="ctx-note" style="padding:4px 8px;">${q ? "No matching threads" : "No saved chats yet"}</div>`;
+      el.innerHTML = q
+        ? `<div class="empty-panel compact"><div class="empty-panel-icon">${icon("search", 13)}</div><div class="empty-panel-title">No matches</div><div class="empty-panel-desc">Try another keyword for “${escapeHtml(q)}”.</div></div>`
+        : `<div class="empty-panel compact"><div class="empty-panel-icon">${icon("message", 13)}</div><div class="empty-panel-title">No threads yet</div><div class="empty-panel-desc">Start a chat and KAKU will save it locally here.</div></div>`;
       return;
     }
     el.innerHTML = visible
