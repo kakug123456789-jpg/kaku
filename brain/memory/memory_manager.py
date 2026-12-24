@@ -1033,3 +1033,28 @@ class MemoryManager:
             except OSError:
                 pass
         return dest
+
+    def backup_database_if_stale(
+        self,
+        backup_dir: str,
+        max_age_hours: float = 6.0,
+        max_backups: int = 3,
+    ) -> Optional[str]:
+        """Creates a rolling backup only when none exists or the newest is older than max_age_hours."""
+        if not os.path.isfile(self.db_path):
+            return None
+        if os.path.isdir(backup_dir):
+            existing = sorted(
+                (
+                    os.path.join(backup_dir, f)
+                    for f in os.listdir(backup_dir)
+                    if f.startswith("kaku_memory_") and f.endswith(".sqlite")
+                ),
+                key=os.path.getmtime,
+                reverse=True,
+            )
+            if existing:
+                age_hours = (time.time() - os.path.getmtime(existing[0])) / 3600.0
+                if age_hours < max_age_hours:
+                    return None
+        return self.backup_database(backup_dir, max_backups=max_backups)

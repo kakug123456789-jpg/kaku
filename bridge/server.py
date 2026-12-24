@@ -84,6 +84,7 @@ pipeline_task: Optional[asyncio.Task] = None
 watchdog_task: Optional[asyncio.Task] = None
 reminder_task: Optional[asyncio.Task] = None
 idle_unload_task: Optional[asyncio.Task] = None
+backup_task: Optional[asyncio.Task] = None
 _agent_retry_task: Optional[asyncio.Task] = None
 _model_switch_task: Optional[asyncio.Task] = None
 
@@ -242,9 +243,23 @@ async def _idle_unload_loop(interval_s: float = 60.0) -> None:
                 logger.debug("Idle-unload tick skipped: %s", exc)
 
 
+async def _periodic_backup_loop(interval_s: float = 3600.0, max_age_hours: float = 6.0) -> None:
+    """Checks hourly and creates a rolling SQLite backup whenever the newest copy is >6h old."""
+    backup_dir = os.path.join(ROOT_DIR, "data", "backups")
+    while True:
+        if agent and getattr(agent, "memory", None) is not None:
+            try:
+                dest = await asyncio.to_thread(agent.memory.backup_database_if_stale, backup_dir, max_age_hours, 3)
+                if dest:
+                    logger.info("Scheduled rolling SQLite backup saved: %s", os.path.basename(dest))
+            except Exception as exc:
+                logger.warning("Scheduled SQLite backup warning: %s", exc)
+        await asyncio.sleep(interval_s)
+
+
 @asynccontextmanager
 async def _app_lifespan(_app: FastAPI):
-    global agent, _agent_error, pipeline_task, watchdog_task, reminder_task, idle_unload_task, _agent_retry_task
+    global agent, _agent_error, pipeline_task, watchdog_task, reminder_task, idle_unload_task, backup_task, _agent_retry_task
     metrics.server_start_time = time.time()
     try:
         agent = await asyncio.to_thread(KakuAgent)
@@ -259,10 +274,11 @@ async def _app_lifespan(_app: FastAPI):
     watchdog_task = asyncio.create_task(audio_pipeline.run_watchdog())
     reminder_task = asyncio.create_task(reminder_scheduler.run_loop())
     idle_unload_task = asyncio.create_task(_idle_unload_loop())
+    backup_task = asyncio.create_task(_periodic_backup_loop())
     try:
         yield
     finally:
-        for t in (pipeline_task, watchdog_task, reminder_task, idle_unload_task, _agent_retry_task):
+        for t in (pipeline_task, watchdog_task, reminder_task, idle_unload_task, backup_task, _agent_retry_task):
             if t:
                 t.cancel()
         if agent:
@@ -278,6 +294,11 @@ async def _app_lifespan(_app: FastAPI):
                 agent.memory.end_session()
             except Exception:
                 pass
+            try:
+                backup_dir = os.path.join(ROOT_DIR, "data", "backups")
+                agent.memory.backup_database(backup_dir, max_backups=3)
+            except Exception as exc:
+                logger.warning("Shutdown SQLite backup skipped: %s", exc)
 
 
 _LOCAL_ORIGINS = [
