@@ -1571,6 +1571,29 @@ textarea:disabled {
   max-width: 240px;
 }
 
+/* Streaming & Inspector Stability (prevents reflow shift and tab flash) */
+.chat-scroll {
+  scrollbar-gutter: stable;
+  overflow-anchor: auto;
+}
+
+.msg.assistant {
+  contain: layout style;
+}
+
+.stream-body {
+  min-height: 1.5em;
+}
+
+.inspector-body {
+  scrollbar-gutter: stable;
+  contain: layout style;
+}
+
+.inspector-body.tab-entering {
+  animation: fadeUp var(--dur-fast) var(--ease);
+}
+
 /* Mobile & Compact Screens */
 @media (max-width: 1080px) {
   .cap-strip { display: none; }

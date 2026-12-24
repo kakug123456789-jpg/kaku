@@ -719,6 +719,23 @@ async function sendMessage(rawText = null) {
     const reader = resp.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
+    let rafId = null;
+    const cancelPaint = () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    };
+    const schedulePaint = () => {
+      if (rafId !== null || !mdSlot) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        if (!finalized && mdSlot) {
+          mdSlot.innerHTML = renderMarkdown(accum) + `<span class="stream-caret"></span>`;
+          scrollChatBottom();
+        }
+      });
+    };
 
     while (true) {
       const { value, done } = await reader.read();
@@ -747,15 +764,13 @@ async function sendMessage(rawText = null) {
           if (thinkSlot) thinkSlot.innerHTML = buildThinkingHtml(thinking);
         } else if (evName === "replace") {
           accum = payload.text || "";
-          if (mdSlot) mdSlot.innerHTML = renderMarkdown(accum) + `<span class="stream-caret"></span>`;
+          schedulePaint();
         } else if (evName === "token") {
           accum += payload.text || "";
-          if (mdSlot) {
-            mdSlot.innerHTML = renderMarkdown(accum) + `<span class="stream-caret"></span>`;
-            scrollChatBottom();
-          }
+          schedulePaint();
         } else if (evName === "done") {
           finalized = true;
+          cancelPaint();
           if (payload.session_id) state.activeSessionId = payload.session_id;
           finalizeAssistantElement(assistantEl, payload.text || accum, {
             model: payload.model,
@@ -766,10 +781,12 @@ async function sendMessage(rawText = null) {
           });
         } else if (evName === "error") {
           finalized = true;
+          cancelPaint();
           finalizeAssistantElement(assistantEl, payload.error || "Stream error.");
         }
       }
     }
+    cancelPaint();
 
     if (!finalized) {
       finalizeAssistantElement(assistantEl, accum || "Stopped.", { sources, thinking });

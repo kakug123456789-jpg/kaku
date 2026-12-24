@@ -44,6 +44,15 @@ export function createInspectorController({
     if (state.inspectorOpen) refreshInspectorTab();
   }
 
+  let _tabReqSeq = 0;
+
+  function _animateTabSwap(body) {
+    if (!body) return;
+    body.classList.remove("tab-entering");
+    void body.offsetWidth;
+    body.classList.add("tab-entering");
+  }
+
   function switchInspectorTab(tab) {
     state.inspectorTab = tab;
     $("inspector").classList.toggle("wide", tab === "canvas" && Boolean(state.canvas.code));
@@ -55,7 +64,10 @@ export function createInspectorController({
   async function refreshInspectorTab() {
     const body = $("inspector-body");
     if (!body) return;
+    const reqId = ++_tabReqSeq;
+    const isStale = () => reqId !== _tabReqSeq;
     const tab = state.inspectorTab;
+    _animateTabSwap(body);
 
     if (tab === "canvas") {
       const canPreview = ["html", "htm", "svg"].includes(state.canvas.lang);
@@ -116,6 +128,7 @@ export function createInspectorController({
     if (tab === "vitals") {
       body.innerHTML = `<div class="insp-card"><span class="ctx-note">Scanning internal organs...</span></div>`;
       const { ok, data } = await fetchJson("/api/vitals");
+      if (isStale()) return;
       if (!ok) {
         body.innerHTML = `<div class="insp-card"><span class="ctx-note">Vitals unavailable.</span></div>`;
         return;
@@ -252,6 +265,7 @@ export function createInspectorController({
       body.innerHTML = `<div class="insp-card"><span class="ctx-note">Loading workspace...</span></div>`;
       const queryPath = state.currentFilesDir ? `?path=${encodeURIComponent(state.currentFilesDir)}` : "";
       const { ok, data } = await fetchJson(`/api/studio/files${queryPath}`);
+      if (isStale()) return;
       if (!ok) {
         body.innerHTML = `<div class="insp-card"><span class="insp-field-label">Locked</span><span class="ctx-note">${escapeHtml(data.error || "Switch to Mode 2+ for file access.")}</span></div>`;
         return;
@@ -410,6 +424,7 @@ export function createInspectorController({
     const nudgeRes = await fetchJson("/api/memory/usage-nudges").catch(() => ({ ok: false, data: { counts: [], suggestions: [] } }));
     const usageCounts = (nudgeRes.ok && nudgeRes.data?.counts) || [];
     const usageSuggestions = (nudgeRes.ok && nudgeRes.data?.suggestions) || [];
+    if (isStale()) return;
     body.innerHTML = `
       <div class="insp-card">
         <div class="insp-row"><span class="insp-field-label">Embed Model</span><span class="mono" style="font-size:10.5px;">${escapeHtml(state.status?.embedding_model || "nomic-embed-text:v1.5")}</span></div>
