@@ -434,10 +434,6 @@ details.reasoning-trace summary::-webkit-details-marker { display: none; }
   border-color: var(--border-strong);
 }
 
-.inspector-tabs {
-  grid-template-columns: repeat(5, 1fr) !important;
-}
-
 .canvas-toolbar {
   display: flex;
   align-items: center;
@@ -648,14 +644,19 @@ details.reasoning-trace summary::-webkit-details-marker { display: none; }
 
 .inspector-tabs {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 2px;
   padding: 8px 8px;
   border-bottom: 1px solid var(--border-subtle);
 }
 
 .insp-tab {
+  min-width: 0;
   height: 27px;
+  padding: 0 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   border-radius: var(--radius-sm);
   font-size: 11px;
   font-weight: 500;
@@ -1177,8 +1178,8 @@ textarea:focus-visible {
 .model-popover {
   position: absolute;
   top: calc(var(--topbar-h) + 8px);
-  right: 16px;
-  width: min(440px, calc(100vw - 32px));
+  right: 12px;
+  width: min(440px, calc(100% - 24px));
   max-height: min(78vh, 660px);
   overflow-y: auto;
   padding: 12px;
@@ -1594,15 +1595,24 @@ textarea:disabled {
   animation: fadeUp var(--dur-fast) var(--ease);
 }
 
-/* Mobile & Compact Screens */
-@media (max-width: 1080px) {
+/* Mobile & Compact Screens (13" laptop, split-screen, and Zen sidebar mode) */
+@media (max-width: 1280px) {
   .cap-strip { display: none; }
+  .context-bar-inner { gap: 6px; }
+  .context-bar .ctx-input { min-width: 160px; }
+}
+
+@media (max-width: 1080px) {
   .inspector {
     position: fixed;
     right: 0;
     top: 0;
     bottom: 0;
+    width: min(var(--inspector-w), 100vw);
     box-shadow: -12px 0 36px rgba(0, 0, 0, 0.55);
+  }
+  .context-bar .ctx-input {
+    flex: 1 1 220px;
   }
 }
 
@@ -1610,4 +1620,21 @@ textarea:disabled {
   .rail { width: 210px; }
   .starter-grid { grid-template-columns: 1fr; }
   .composer-hint { display: none; }
+  .topbar { padding: 0 12px; gap: 8px; }
+  .context-bar .ctx-input { flex: 1 1 100%; }
+  .mp-mode-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 520px) {
+  .inspector-tabs {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .inspector.wide {
+    width: 100vw;
+  }
+  .engine-pill {
+    max-width: 150px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }
