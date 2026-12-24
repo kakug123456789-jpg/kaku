@@ -1,40 +1,121 @@
-# KAKU CORE — Sovereign Local Cognitive Workstation (v2.2)
+# KAKU CORE — Sovereign Local Cognitive Workstation
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 [![Python: 3.11+](https://img.shields.io/badge/Python-3.11+-brightgreen.svg)](https://www.python.org/)
-[![Status: v2.2 High-Tech Cockpit](https://img.shields.io/badge/Status-v2.2_Cockpit-38bdf8.svg)]()
+[![Tests: 99 Unit + 4 E2E](https://img.shields.io/badge/Tests-99%20Unit%20%2B%204%20E2E-10b981.svg)]()
 
-> **A private, low-latency, voice-interactive AI workstation running 100% locally on Windows—combining multi-model Ollama routing with per-mode model customization, gapless WASAPI speech, live research, semantic memory, atomic file editing, and a high-tech Obsidian Mission Control UI.**
+> **A private, local-first, multi-model AI workstation for Windows.** Combines 4 progressive operational modes, 6 Ollama models with adaptive routing & RAM protection, gapless WASAPI voice with `"STOP STOP"` barge-in, persistent goals/reminders, study-note & PDF RAG, `/quiz` flashcards, DSA tracking, arXiv paper summarization, opt-in `deepseek-r1:8b` mock interviews, and a modular Obsidian Cockpit UI.
 
 ---
 
-## 4 Progressive Operational Modes (Customizable Per Mode)
+## Mode × Capability Feature Matrix
 
-Click the **active model pill** in the top bar (or press `Ctrl+K` → **Switch Model...**) to assign **any installed local model** to any mode and view its **abilities** and **how it helps you**. You can also switch hands-free in chat or voice (`"use deepseek"`, `"switch model to qwen coder"`, `"reset model"`).
+Click the top-bar model pill (or `Ctrl+K` → **Switch Model...**) to assign any installed chat model to any mode, or switch via voice/text (`"use deepseek"`, `"reset model"`).
 
-| Mode | Role | Default Engine(s) | Capabilities |
+| Capability | M1 · Lockdown | M2 · Assistant | M3 · Scholar | M4 · Builder |
+| :--- | :---: | :---: | :---: | :---: |
+| Default Model | `llama3.2:3b` | `llama3.2:3b` | `gemma4:e4b` (+ auto `deepseek-r1:8b`) | `qwen2.5-coder:7b` |
+| Private Text Chat & SSE Streaming | ✅ | ✅ | ✅ | ✅ |
+| Goals, Portfolio, `/brief`, `.ics` Read-Only Import | ✅ | ✅ | ✅ | ✅ |
+| `/quiz`, `/weak-areas`, DSA Log, `/interview` | ✅ | ✅ | ✅ | ✅ |
+| Gapless WASAPI Voice (STT/TTS) & `"STOP STOP"` | 🔒 | ✅ | ✅ | 🔒 (optional) |
+| Opt-in Wake-Word Gate (`Ctrl+Shift+M` kill switch) | 🔒 | ✅ | ✅ | 🔒 |
+| App Launcher, Media/Power & Read-Only Files | 🔒 | ✅ | ✅ | ✅ |
+| Live Web/Wikipedia Research (Adaptive TTL Cache) | 🔒 | 🔒 | ✅ | 🔒 |
+| arXiv / Local Paper Summarization → RAG | 🔒 | 🔒 | ✅ | ✅ |
+| Study Note / Notebook / PDF RAG Indexing | 🔒 | ✅ | ✅ | ✅ |
+| Multimodal Image/Audio Analysis (`gemma4:e4b`) | 🔒 | 🔒 | ✅ | 🔒 |
+| Atomic File Write, Diff Preview & Scaffolding | 🔒 | 🔒 | 🔒 | ✅ |
+| Resumable `plan → confirm → execute` Task Plans | 🔒 | 🔒 | 🔒 | ✅ |
+
+---
+
+## From-Scratch Setup (Windows)
+
+### 1. Core Python Environment
+```powershell
+git clone https://github.com/<your-username>/kaku.git
+cd kaku
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+### 2. Install Ollama & Pull Models
+Install [Ollama for Windows](https://ollama.com/download), start the service, then pull the models you want (start with `llama3.2:3b` if host RAM is tight):
+
+```powershell
+ollama pull llama3.2:3b             # 2.0 GB — Everyday & low-latency voice core
+ollama pull nomic-embed-text:v1.5   # 274 MB — Always-on 768-D semantic memory & RAG
+ollama pull qwen2.5-coder:7b        # 4.7 GB — Builder coding specialist
+ollama pull deepseek-r1:8b          # 5.2 GB — Proofs, reasoning trace & mock interviews
+ollama pull gemma4:e4b              # 6.6 GB — Multimodal study/vision/audio lab
+ollama pull qwen3.5:9b              # 6.6 GB — High-capacity generalist
+```
+
+### 3. Speech Models & Diagnostics
+```powershell
+.\.venv\Scripts\python.exe scripts\download_models.py   # Downloads Piper TTS & Faster-Whisper cache
+.\.venv\Scripts\python.exe main.py --mode doctor        # Verifies Python, RAM, GPU, audio, Ollama, SQLite
+```
+
+### 4. Optional Dependencies (Graceful Fallbacks If Omitted)
+
+| Optional Package | Install Command | What You Get With It | What You Get Without It |
 | :--- | :--- | :--- | :--- |
-| **M1** | **Lockdown** — Silent Private Chat | `llama3.2:3b` | Zero-peripheral text chat (mic, speaker, files, apps, web locked) |
-| **M2** | **Assistant** — Voice & Workstation | `llama3.2:3b` | + Gapless WASAPI English voice (`STOP STOP`), app launch, media/power, read-only files |
-| **M3** | **Scholar** — Study, Vision & Reasoning | `gemma4:e4b` + auto `deepseek-r1:8b` | + Live web/Wikipedia research (TTL cache), image/audio vision, semantic RAG, auto Reasoning Trace |
-| **M4** | **Builder** — Code Studio & Auto-Pilot | `qwen2.5-coder:7b` | + Project scaffolding, atomic file read/write editing, Canvas live previews, safety-gated multi-step execution |
-| **BG** | **Semantic Memory & Note RAG** | `nomic-embed-text:v1.5` | Always-on `768-dim` vector recall across chats & indexed workspace notes |
+| **`pypdf`** | `.\.venv\Scripts\python.exe -m pip install pypdf` | Full local `.pdf` text extraction for **Study Notes & RAG** and **Paper Summarizer** (handles encrypted & corrupted PDFs gracefully) | `.md`, `.txt`, `.rst`, `.py`, `.json`, `.yaml`, `.yml`, `.ipynb` still index offline; `.pdf` files are skipped with a clear warning |
+| **`openwakeword`** | `.\.venv\Scripts\python.exe -m pip install openwakeword --no-deps` + `"scikit-learn<2,>=1" "tqdm<5,>=4" "requests<3,>=2"` | Real local ONNX neural wake-word inference (opt-in, Modes 2/3 only, `Ctrl+Shift+M` kill switch) | Falls back cleanly to word-boundary phrase verification post-STT; Vitals honestly reports `phrase_fallback` |
+| **`playwright`** | `.\.venv\Scripts\python.exe -m pip install playwright` + `python -m playwright install chromium` | Runs the 4 headless Chromium E2E tests in `tests/e2e_playwright.py` | All 99 stdlib unit/API/security/resilience tests still run cleanly with zero extra dependencies |
 
-### Installed Model Strengths
-- **`llama3.2:3b`** (`2.0 GB`): Ultra-fast everyday chat, summaries, and low-latency voice commands.
-- **`gemma4:e4b`** (`6.6 GB`): Multimodal vision/audio analysis and grounded study synthesis.
-- **`deepseek-r1:8b`** (`5.2 GB`): Deliberate chain-of-thought math, proofs, complexity, and logic with collapsible Reasoning Trace.
-- **`qwen2.5-coder:7b`** (`4.7 GB`): Production code generation, debugging, refactoring, and project scaffolding.
-- **`qwen3.5:9b`** (`6.6 GB`): Largest local generalist for depth, writing, and long-form planning.
-- **`nomic-embed-text:v1.5`** (`274 MB`): Background semantic vector memory (not a chat model).
+#### Wake-Word Model Files (`openWakeWord`)
+- **Pretrained ONNX models** download automatically via:
+  ```powershell
+  .\.venv\Scripts\python.exe -c "import openwakeword.utils as u; u.download_models(model_names=['hey_jarvis'])"
+  ```
+  Stored in `.venv\Lib\site-packages\openwakeword\resources\models\` (`melspectrogram.onnx`, `embedding_model.onnx`, `hey_jarvis_v0.1.onnx`).
+- **Custom `hey_kaku.onnx` model:** Stock `openWakeWord` does **not** ship a pretrained `hey_kaku.onnx`. Training a custom phrase requires the Linux/Colab `openwakeword` training stack (`tensorflow-cpu==2.8.1`, `onnx-tf`, `speechbrain`, negative datasets). Once trained, drop your file at:
+  ```text
+  models\hey_kaku.onnx
+  ```
+  [detector.py](file:///d:/0_last_Sems/kaku/brain/wake_word/detector.py) automatically prioritizes `models\hey_kaku.onnx` over `hey_jarvis_v0.1.onnx`.
+- **False-Positive Guidance:** Stock `openWakeWord` models target `<0.5` false activations/hour in quiet rooms. Live trigger counts and threshold appear in **Inspector → Vitals**; raise `wake_word.threshold` in [default_config.yaml](file:///d:/0_last_Sems/kaku/config/default_config.yaml) (e.g. `0.5 → 0.65`) if noisy environments trigger it too often, or press **`Ctrl+Shift+M`** to kill it instantly.
 
 ---
 
-## Key Capabilities (v2.2)
-- **Frontier UX**: Token-by-token SSE streaming (`/api/chat/stream`), **Response Style** selector (`Balanced` · `Concise` · `Tutor` · `Senior Eng` · `Exam Prep`), inline **`/` slash commands** (`/study`, `/prove`, `/code`, `/voice`, `/lock`, `/summarize`, `/quiz`, `/canvas`, `/new`, `/heal`), contextual follow-up chips, rich Markdown (**headings, blockquotes, comparison tables, code Copy/Canvas**), collapsible sidebar (`Ctrl+B`), full-window drag & drop, clipboard screenshot paste (`Ctrl+V`), pinned & searchable threads, and **Saved Memories** manager (`"remember that ..."`).
-- **Live Canvas Artifacts**: Editable source + sandboxed HTML/SVG live preview + Copy / Save / Clear.
-- **Voice & Instant Barge-In**: Faster-Whisper `small.en` (CUDA `int8_float16`), gapless WASAPI Piper TTS (`en_US-lessac-medium`), odd-byte PCM safety, and instant `STOP STOP` interruption (`<30ms` hardware abort).
-- **Strength & Homeostasis**: `GET /api/vitals` (0–100 health score across Brain, GPU VRAM, Ears/Watchdog, Voice, SQLite WAL, Host Resources), `POST /api/vitals/heal` (rolling online SQLite backup + recovery), LLM circuit breaker, atomic `fsync` file writes, symlink/credential path guards, regex command safety, Auto-Pilot exception shield + loop breaker, pooled keep-alive HTTP clients, BLAS-vectorized semantic search, and localhost-only defaults.
+## Launch, Shortcuts & Slash Commands
+
+- **Desktop App:** Double-click **KAKU** (`launch_kaku.vbs`)
+- **Bridge Server:** `.\.venv\Scripts\python.exe main.py --mode server`
+- **Audio Node:** `.\.venv\Scripts\python.exe main.py --mode laptop`
+- **CLI Chat:** `.\.venv\Scripts\python.exe main.py --mode cli`
+- **Unit Tests (99):** `.\.venv\Scripts\python.exe -m unittest discover -s tests -q`
+- **Playwright E2E (4):** `.\.venv\Scripts\python.exe -m unittest tests/e2e_playwright.py -v`
+
+**Slash Commands:** `/study`, `/prove`, `/code`, `/voice`, `/lock`, `/summarize`, `/quiz <topic>`, `/weak-areas`, `/interview <topic> [easy|medium|hard]`, `/brief`, `/canvas`, `/new`, `/heal`  
+**Hotkeys:** `Ctrl+K` Command Palette · `Ctrl+B` Zen Sidebar · `Ctrl+Shift+M` Wake-Word Kill Switch · `Ctrl+Shift+C` Copy Last Reply · `Alt+1..4` Modes · `Ctrl+V` Paste Screenshot · `?` Guide · `Esc` Stop/Close  
+**Voice Triggers:** `"STOP STOP"` (instant TTS & generation abort) · `"brief me"` (speaks combined `/brief` output in voice modes) · `"log: solved two-pointer problem, medium, got it"`
+
+---
+
+## Honest Offline-First Limits
+- **Goal Reminders:** Fire via an in-process `asyncio` scheduler and native Windows Toast notifications. **KAKU must be running for reminders to fire.** Overdue items appear on next launch via `/brief`.
+- **Calendar & Career Data:** `.ics` import is strictly read-only from a local folder (no Google Calendar OAuth sync), and there is no live job-posting scraper.
+- **No Unrecoverable Magic:** If `data/kaku_memory.sqlite` is corrupted and no backup exists in `data/backups/`, KAKU reports that automatic recovery is impossible rather than silently erasing data.
+
+---
+
+## Troubleshooting (Mapped to Tested Failure Modes)
+
+| Symptom | Cause | Resolution |
+| :--- | :--- | :--- |
+| **"Unable to reach my local neural core"** | Ollama daemon isn't running or port `11434` is blocked | KAKU stays safely usable in Mode 1 (`Lockdown`) without crashing. Run `ollama serve` (or launch Ollama Desktop) and click **Run Self-Heal & Backup** in **Vitals**. |
+| **"SQLite database is locked"** | Duplicate KAKU process holding the WAL lock | Close extra `python.exe` / `pythonw.exe` processes in Task Manager, then restart KAKU. |
+| **"SQLite database appears corrupted"** | Damaged DB file or unclean power loss | Stop KAKU and copy the newest `.sqlite` file from `data/backups/` over `data/kaku_memory.sqlite`. If `data/backups/` is empty, move the damaged file aside so KAKU initializes a clean store. |
+| **Low RAM warning in Model Picker / auto-downgrade** | Free host RAM below safe margin (`2.4 GB` pre-flight / `1.4 GB` hard guard) | Either click **Use `llama3.2:3b`**, close heavy host apps, or let idle-unload (`llm.idle_unload_minutes: 15`) evict unused `gemma4`/`deepseek-r1`/`qwen3.5` models automatically. |
+| **`CPU fallback (no GPU)` in Vitals** | No NVIDIA CUDA GPU or missing driver | KAKU continues running STT/LLM on CPU automatically with higher latency. Verify drivers with `nvidia-smi` and `main.py --mode doctor`. |
+| **PDF skipped during Study indexing** | Missing `pypdf`, password-protected PDF, scanned image-only PDF, or corrupted file | Run `pip install pypdf` if missing; unlock encrypted copies locally before indexing; scanned PDFs need OCR first. |
+| **Disk-full (`ENOSPC`) write error** | Drive containing `data/` or `projects/` is full | Atomic temp-file writes and SQLite transactions roll back without corrupting existing files/goals. Free disk space and retry. |
+| **Wake-word triggers unexpectedly** | Threshold too low for room noise | Open **Inspector → Vitals** to inspect trigger count, press **`Ctrl+Shift+M`** to disable instantly, or raise `wake_word.threshold` in `config/default_config.yaml`. |
 
 ---
 
@@ -42,35 +123,14 @@ Click the **active model pill** in the top bar (or press `Ctrl+K` → **Switch M
 
 ```text
 kaku/
-├── brain/
-│   ├── agent/          # core.py, actions.py, prompts.py
-│   ├── llm/            # client.py (pooled router), catalog.py (model descriptions)
-│   ├── memory/         # memory_manager.py (SQLite WAL, BLAS vectors, facts, threads)
-│   ├── modes/          # mode_manager.py (4-mode matrix + persisted model overrides)
-│   ├── stt/            # whisper_engine.py (CUDA Faster-Whisper + STOP STOP)
-│   ├── tts/            # tts_engine.py (thread-safe Piper TTS + SAPI fallback)
-│   ├── tools/          # laptop_indexer.py, project_studio.py, study_research.py, system_tools.py
-│   └── wake_word/      # detector.py (word-boundary trigger matcher)
-├── bridge/             # server.py, audio_pipeline.py, state.py, media.py, vitals.py
+├── brain/              # agent/, llm/, memory/ (goals, practice, calendar_ics, study_ingest, date_parse), modes/, stt/, tts/, tools/ (incl. paper_summary), wake_word/
+├── bridge/             # server.py, routes_{sessions,studio,memory,goals,plans,study}.py, audio_pipeline.py, reminders.py, media.py, vitals.py, state.py
 ├── config/             # default_config.yaml, settings.py (Pydantic v2)
 ├── laptop/             # audio_node.py (gapless WASAPI mic/speaker daemon)
-├── scripts/            # check_env.py, open_kaku_app.py, create_desktop_icon.py, download_models.py, verify_kaku.py
-├── tests/              # Stdlib unittest suite (API, memory, modes, safety, settings, vitals)
-├── web/                # Obsidian Cockpit v2.2 (index.html, css/design-system.css, js/{app,icons,markdown}.js)
-├── main.py             # CLI runner (--mode server|laptop|cli|doctor; localhost default)
-└── pyproject.toml      # v2.2.0 metadata & lint/test configuration
+├── scripts/            # check_env.py (doctor), open_kaku_app.py, create_desktop_icon.py, download_models.py, verify_kaku.py
+├── tests/              # 99 unit/API/security/resilience tests + e2e_playwright.py (4 real browser tests)
+├── web/                # index.html, css/{tokens,layout,components,markdown}.css, js/{app,inspector,model_picker,threads,markdown,icons}.js
+├── CHANGELOG.md        # Grouped release & engineering history
+├── main.py             # CLI runner (--mode server|laptop|cli|doctor)
+└── requirements.txt    # Core dependencies (+ commented optional packages)
 ```
-
----
-
-## Offline Reminders Limitation
-Goal reminders use a local `asyncio` scheduler and native Windows Toast notifications (zero cloud push or hidden OS background service). **KAKU must be running for reminders to fire.** Missed/overdue reminders surface in the `/brief` session-start briefing the next time you open KAKU.
-
-## Quickstart & Verification (Windows)
-- **Desktop Launch**: Double-click **KAKU** on your Desktop (`launch_kaku.vbs`). Auto-starts Ollama if needed and recycles stale server builds automatically.
-- **Bridge Server**: `python main.py --mode server`
-- **Audio Node**: `python main.py --mode laptop`
-- **Terminal Chat**: `python main.py --mode cli`
-- **Diagnostics**: `python main.py --mode doctor` (hardware, GPU, audio, Ollama model roles, SQLite WAL check)
-- **Unit Tests**: `python -m unittest discover -s tests -v`
-- **Live E2E Verification**: `python scripts/verify_kaku.py`
