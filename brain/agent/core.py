@@ -30,6 +30,7 @@ from brain.agent.prompts import (
 from brain.llm.catalog import classify_query_complexity
 from brain.llm.client import OllamaClient
 from brain.memory.goals import GoalsStore
+from brain.memory.practice import PracticeStore
 from brain.memory.memory_manager import MemoryManager
 from brain.modes.mode_manager import MODE_SPECS, ModeManager
 from brain.stt.whisper_engine import FasterWhisperEngine
@@ -90,6 +91,7 @@ class KakuAgent:
         )
         self.goals = GoalsStore(self.memory)
         self.planner = TaskPlanner(self.memory)
+        self.practice = PracticeStore(self.memory)
 
         self.tools = SystemTools()
         self.studio = ProjectStudio()

@@ -437,6 +437,8 @@ export function createInspectorController({
     const studySources = (studyRes.ok && studyRes.data?.sources) || [];
     const studyFolders = (studyRes.ok && studyRes.data?.folders) || [];
     const hasPypdf = Boolean(studyRes.ok && studyRes.data?.pypdf_available);
+    const weakRes = await fetchJson("/api/study/weak-areas").catch(() => ({ ok: false, data: { weak_areas: [] } }));
+    const weakAreas = (weakRes.ok && weakRes.data?.weak_areas) || [];
     if (isStale()) return;
     body.innerHTML = `
       <div class="insp-card">
@@ -552,6 +554,17 @@ export function createInspectorController({
         <input type="text" class="insp-input" id="rag-path" placeholder="Folder/file path (.md, .txt, .py, .ipynb, .pdf)" />
         <button type="button" class="btn-primary-sm" id="rag-index-btn">Index Study Material</button>
         ${hasPypdf ? "" : `<span class="ctx-note">PDF extraction needs optional <code>pypdf</code>; text/markdown/notebooks index offline now.</span>`}
+      </div>
+      <div class="insp-card">
+        <div class="insp-row">
+          <span class="insp-field-label">Weak Areas (${weakAreas.length})</span>
+          <span class="mono" style="font-size:9.5px;color:var(--text-muted);">/quiz &lt;topic&gt;</span>
+        </div>
+        ${
+          weakAreas.length
+            ? weakAreas.slice(0, 10).map((w) => `<div class="insp-row"><span style="font-size:11.5px;">${escapeHtml(w.topic)} <span class="mono" style="font-size:9.5px;color:var(--text-muted);">[${escapeHtml(w.source)}]</span></span><span class="mono" style="font-size:10px;color:${w.missed > 0 ? "var(--amber)" : "var(--emerald)"};">missed ${w.missed}/${w.attempts}</span></div>`).join("")
+            : `<span class="ctx-note">No drill records yet. Run <code>/quiz &lt;topic&gt;</code> and self-report cards.</span>`
+        }
       </div>
       <div class="insp-card">
         <div class="insp-row">

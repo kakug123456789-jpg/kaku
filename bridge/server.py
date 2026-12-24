@@ -58,6 +58,7 @@ from bridge.routes_memory import router as memory_router
 from bridge.routes_plans import router as plans_router
 from bridge.routes_sessions import router as sessions_router
 from bridge.routes_studio import router as studio_router
+from bridge.routes_study import router as study_router
 from bridge.vitals import collect_vitals, run_self_heal
 from bridge.state import (
     STATUS_CACHE_TTL,
@@ -335,6 +336,7 @@ app.include_router(studio_router)
 app.include_router(memory_router)
 app.include_router(goals_router)
 app.include_router(plans_router)
+app.include_router(study_router)
 
 
 # ---------------------------------------------------------------------------

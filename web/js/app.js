@@ -53,7 +53,7 @@ const SLASH_COMMANDS = [
   { cmd: "/voice", desc: "Switch to Assistant (Voice)", run: async (arg) => { await selectMode(2); if (arg) sendMessage(arg); } },
   { cmd: "/lock", desc: "Switch to Lockdown (Private text)", run: async () => { await selectMode(1); } },
   { cmd: "/summarize", desc: "Summarize our thread in tight bullets", run: () => sendMessage("Summarize this conversation in crisp key bullets and action items.") },
-  { cmd: "/quiz", desc: "5 active-recall quiz questions on last topic", run: () => sendMessage("Create 5 concise active-recall quiz questions on our last topic with answers tucked at the end.") },
+  { cmd: "/quiz", desc: "Flashcards from study notes + weak-area log (/quiz <topic>)", run: (arg) => runFlashcardQuiz(arg) },
   { cmd: "/brief", desc: "Concise briefing of overdue, due-soon & stale goals", run: () => showGoalsBriefing(true) },
   { cmd: "/canvas", desc: "Open the Live Canvas drawer", run: () => { toggleInspector(true); switchInspectorTab("canvas"); } },
   { cmd: "/new", desc: "Start a fresh conversation thread", run: () => startNewChat() },
@@ -677,6 +677,70 @@ async function triggerStop() {
 /* ============================================================================
    True Token-by-Token SSE Streaming Send Flow
    ============================================================================ */
+async function runFlashcardQuiz(rawTopic) {
+  const topic = String(rawTopic || state.lastUserPrompt || "Machine Learning fundamentals").trim().slice(0, 120);
+  appendUserMessage(`/quiz ${topic}`);
+  const msgEl = createStreamingAssistantMessage();
+  const bodyEl = msgEl.querySelector(".stream-body");
+  if (bodyEl) bodyEl.innerHTML = `<span class="ctx-note">Generating active-recall cards for <strong>${escapeHtml(topic)}</strong>...</span>`;
+  const { ok, data } = await fetchJson("/api/study/quiz-generate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ topic, count: 5 }),
+  });
+  if (!ok) {
+    finalizeAssistantElement(msgEl, `Could not generate flashcards: ${data.error || "Unknown error"}`);
+    return;
+  }
+  const srcNote = (data.sources || []).length
+    ? `Grounded in: ${data.sources.map((s) => `<code>${escapeHtml(s)}</code>`).join(", ")}`
+    : "No indexed local study notes matched — using core model knowledge.";
+  const cardsHtml = (data.cards || [])
+    .map(
+      (c, i) => `
+      <div class="goal-row" style="margin-top:8px;" data-quiz-card="${i}">
+        <div style="font-size:13px;font-weight:500;">Q${i + 1}: ${escapeHtml(c.q)}</div>
+        <div class="quiz-ans mono" style="display:none;font-size:12px;color:var(--text-secondary);margin-top:4px;white-space:pre-wrap;">${escapeHtml(c.a)}</div>
+        <div class="code-header-actions" style="margin-top:6px;">
+          <button type="button" class="btn-ghost" style="height:24px;padding:0 8px;" data-quiz-reveal="1">Reveal</button>
+          <button type="button" class="btn-ghost" style="height:24px;padding:0 8px;color:var(--emerald);" data-quiz-mark="correct" data-quiz-q="${escapeHtml(c.q)}">Got it</button>
+          <button type="button" class="btn-ghost" style="height:24px;padding:0 8px;color:var(--danger-text);" data-quiz-mark="incorrect" data-quiz-q="${escapeHtml(c.q)}">Missed</button>
+        </div>
+      </div>`
+    )
+    .join("");
+  if (bodyEl) {
+    bodyEl.innerHTML = `<div class="ctx-note">${srcNote}</div>${cardsHtml}<div class="ctx-note" style="margin-top:8px;">Self-report each card to update your Weak Areas list in Inspector → Memory.</div>`;
+    bodyEl.querySelectorAll("[data-quiz-reveal]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const ans = btn.closest("[data-quiz-card]")?.querySelector(".quiz-ans");
+        if (ans) ans.style.display = ans.style.display === "none" ? "block" : "none";
+      });
+    });
+    bodyEl.querySelectorAll("[data-quiz-mark]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const card = btn.closest("[data-quiz-card]");
+        const outcome = btn.getAttribute("data-quiz-mark");
+        const question = btn.getAttribute("data-quiz-q");
+        const res = await fetchJson("/api/study/quiz-log", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ topic, question, outcome }),
+        });
+        if (res.ok) {
+          card?.querySelectorAll("[data-quiz-mark]").forEach((b) => (b.disabled = true));
+          showToast(`Logged as ${outcome === "correct" ? "Got it" : "Missed"}`, "ok");
+        } else {
+          showToast(res.data?.error || "Could not log attempt", "error");
+        }
+      });
+    });
+  }
+  const tag = msgEl.querySelector(".msg-model-tag");
+  if (tag) tag.textContent = data.model || "local";
+  scrollChatBottom();
+}
+
 async function sendMessage(rawText = null) {
   if (state.busy) return;
   const input = $("composer-input");
