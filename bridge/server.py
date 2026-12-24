@@ -358,6 +358,10 @@ class VadOverrideRequest(BaseModel):
     override: Optional[float] = Field(default=None, ge=45.0, le=1800.0)
 
 
+class StudyCacheOverrideRequest(BaseModel):
+    ttl_s: Optional[float] = Field(default=None, ge=10.0, le=86400.0)
+
+
 def _require_capability(capability: str) -> Optional[JSONResponse]:
     if not agent:
         return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready."})
@@ -732,6 +736,15 @@ async def api_set_vad_override(req: VadOverrideRequest):
     """Sets or clears (null) a manual mic VAD speech threshold override."""
     audio_pipeline.vad.set_override(req.override)
     return {"ok": True, "vad": audio_pipeline.get_vad_status()}
+
+
+@app.post("/api/vitals/study-cache")
+async def api_set_study_cache_ttl(req: StudyCacheOverrideRequest):
+    """Sets or clears (null) a manual Scholar web-research cache TTL override (seconds)."""
+    if not agent or not hasattr(agent, "study"):
+        return JSONResponse(status_code=503, content={"ok": False, "error": "Study engine not ready."})
+    agent.study.set_ttl_override(req.ttl_s)
+    return {"ok": True, "study_cache": agent.study.get_cache_stats()}
 
 
 @app.get("/api/telemetry")

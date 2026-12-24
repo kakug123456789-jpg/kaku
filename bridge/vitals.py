@@ -220,6 +220,11 @@ async def collect_vitals(
             "voice": {"ok": tts_ready, "backend": "WASAPI / MME"},
             "memory": mem_health,
             "resources": resources,
+            "study_cache": (
+                agent.study.get_cache_stats()
+                if agent and hasattr(agent, "study") and hasattr(agent.study, "get_cache_stats")
+                else {}
+            ),
         },
     }
 

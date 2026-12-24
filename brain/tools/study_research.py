@@ -6,11 +6,13 @@ Fast, privacy-safe read-only web & Wikipedia search for academic studying and ex
 import asyncio
 import html
 import logging
+import math
+import os
 import re
 import time
 import urllib.parse
 from html.parser import HTMLParser
-from typing import Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
@@ -127,12 +129,87 @@ class StudyResearcher:
     """Async read-only internet search & summary fetcher for KAKU Mode 3 (Scholar)."""
 
     _CACHE_TTL_S = 300.0
+    _VOLATILE_TTL_S = 60.0
+    _REFERENCE_TTL_S = 1800.0
     _MAX_CACHE_ENTRIES = 32
 
+    _VOLATILE_RE = re.compile(
+        r"\b(news|latest|today|yesterday|tonight|price|prices|stock|stocks|crypto|bitcoin|eth|"
+        r"weather|forecast|score|scores|match|live|breaking|current|currently|right now|"
+        r"this week|this month|trending|election|earnings|release|patch notes|outage|exchange rate)\b",
+        re.IGNORECASE,
+    )
+    _REFERENCE_RE = re.compile(
+        r"\b(theorem|proof|prove|derive|derivation|definition|define|formula|algorithm|complexity|"
+        r"big-?o|history|law of|equation|derivative|integral|newton|euler|dijkstra|bellman|"
+        r"quicksort|mergesort|cap theorem|normal form|osi model|turing|bayes|bayesian|"
+        r"matrix|eigenvalue|eigenvector|fourier|laplace|binary tree|linked list|hash table|transformer)\b",
+        re.IGNORECASE,
+    )
+
     def __init__(self):
-        self._cache: Dict[str, Tuple[float, Dict[str, object]]] = {}
+        # cache_key -> (stored_ts, ttl_s, tier, payload)
+        self._cache: Dict[str, Tuple[float, float, str, Dict[str, object]]] = {}
         self._client: httpx.AsyncClient | None = None
         self._client_loop: asyncio.AbstractEventLoop | None = None
+        self.ttl_override_s: Optional[float] = self._read_env_ttl_override()
+        self.cache_hits: int = 0
+        self.cache_misses: int = 0
+        self.last_ttl_s: float = self._CACHE_TTL_S
+        self.last_tier: str = "default"
+        self.last_query: str = ""
+
+    @staticmethod
+    def _read_env_ttl_override() -> Optional[float]:
+        raw = (os.environ.get("KAKU_STUDY_CACHE_TTL_S") or "").strip()
+        if not raw:
+            return None
+        try:
+            val = float(raw)
+            if math.isfinite(val) and val > 0:
+                return max(10.0, min(86400.0, val))
+        except ValueError:
+            pass
+        return None
+
+    def set_ttl_override(self, ttl_s: Optional[float]) -> Optional[float]:
+        if ttl_s is None:
+            self.ttl_override_s = None
+            return None
+        val = float(ttl_s)
+        if not math.isfinite(val) or val <= 0:
+            self.ttl_override_s = None
+            return None
+        self.ttl_override_s = max(10.0, min(86400.0, val))
+        return self.ttl_override_s
+
+    def resolve_cache_ttl(self, query: Optional[str]) -> Tuple[float, str]:
+        """Classifies query volatility to choose an adaptive cache TTL (honoring overrides)."""
+        if self.ttl_override_s is not None:
+            return self.ttl_override_s, "override"
+        env_ov = self._read_env_ttl_override()
+        if env_ov is not None:
+            return env_ov, "override"
+        if not isinstance(query, str) or not query.strip():
+            return self._CACHE_TTL_S, "default"
+        text = query.strip()
+        if self._VOLATILE_RE.search(text):
+            return self._VOLATILE_TTL_S, "volatile"
+        if self._REFERENCE_RE.search(text):
+            return self._REFERENCE_TTL_S, "reference"
+        return self._CACHE_TTL_S, "default"
+
+    def get_cache_stats(self) -> Dict[str, Any]:
+        return {
+            "entries": len(self._cache),
+            "hits": self.cache_hits,
+            "misses": self.cache_misses,
+            "last_ttl_s": round(self.last_ttl_s, 1),
+            "last_tier": self.last_tier,
+            "last_query": self.last_query[:80],
+            "override_ttl_s": round(self.ttl_override_s, 1) if self.ttl_override_s is not None else None,
+            "default_ttl_s": self._CACHE_TTL_S,
+        }
 
     def _get_client(self) -> httpx.AsyncClient:
         loop = asyncio.get_running_loop()
@@ -292,10 +369,19 @@ class StudyResearcher:
         """
         clean_q = self._normalize_study_query(query)
         cache_key = clean_q.lower()
+        ttl_s, tier = self.resolve_cache_ttl(query)
+        self.last_ttl_s = ttl_s
+        self.last_tier = tier
+        self.last_query = clean_q
         now = time.time()
         cached = self._cache.get(cache_key)
-        if cached and (now - cached[0]) < self._CACHE_TTL_S:
-            return dict(cached[1])
+        if cached:
+            stored_ts, entry_ttl, _entry_tier, entry_payload = cached
+            effective_ttl = self.ttl_override_s if self.ttl_override_s is not None else entry_ttl
+            if (now - stored_ts) < effective_ttl:
+                self.cache_hits += 1
+                return dict(entry_payload)
+        self.cache_misses += 1
 
         client = self._get_client()
         wiki_task = self._search_wikipedia(client, clean_q)
@@ -345,5 +431,5 @@ class StudyResearcher:
         if len(self._cache) >= self._MAX_CACHE_ENTRIES:
             oldest_key = min(self._cache, key=lambda k: self._cache[k][0])
             self._cache.pop(oldest_key, None)
-        self._cache[cache_key] = (now, payload)
+        self._cache[cache_key] = (now, ttl_s, tier, payload)
         return dict(payload)

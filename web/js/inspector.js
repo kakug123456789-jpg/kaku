@@ -132,6 +132,10 @@ export function createInspectorController({
       const vadText = vad.threshold != null
         ? `${vad.threshold} RMS · ${vad.mode || "adaptive"}${vad.ambient_rms != null ? ` (floor ${vad.ambient_rms})` : ""}`
         : "standby";
+      const sc = o.study_cache || {};
+      const scText = sc.last_ttl_s != null
+        ? `${sc.last_ttl_s}s (${sc.last_tier || "default"}) · ${sc.hits ?? 0}h/${sc.misses ?? 0}m`
+        : "idle";
       const tone = data.score >= 80 ? "var(--emerald)" : data.score >= 50 ? "var(--amber)" : "var(--danger)";
       body.innerHTML = `
         <div class="insp-card">
@@ -153,6 +157,12 @@ export function createInspectorController({
           <div class="insp-row"><span class="insp-field-label">Watchdog</span><span class="mono" style="font-size:10.5px;">${o.ears?.watchdog_recoveries ?? 0} recoveries</span></div>
           <div class="insp-row"><span class="insp-field-label">Voice (TTS)</span><span class="mono" style="font-size:10.5px;">${o.voice?.ok ? "READY" : "MISSING"} · WASAPI</span></div>
           <div class="insp-row"><span class="insp-field-label">Memory (DB)</span><span class="mono" style="font-size:10.5px;">${escapeHtml(o.memory?.integrity || "?")} · ${escapeHtml(o.memory?.journal_mode || "")}</span></div>
+          <div class="insp-row"><span class="insp-field-label">Scholar Cache</span><span class="mono" style="font-size:10px;">${escapeHtml(scText)}</span></div>
+          <div class="insp-row" style="gap:6px;">
+            <input type="number" class="insp-input" id="vitals-ttl-input" min="10" max="86400" step="30" placeholder="Auto TTL (s)" value="${sc.override_ttl_s ?? ""}" style="height:24px;font-size:10.5px;" />
+            <button type="button" class="btn-ghost" id="vitals-ttl-set-btn" style="height:24px;padding:0 8px;font-size:10px;">Set</button>
+            <button type="button" class="btn-ghost" id="vitals-ttl-auto-btn" style="height:24px;padding:0 8px;font-size:10px;">Auto</button>
+          </div>
           <div class="insp-row"><span class="insp-field-label">Free RAM</span><span class="mono" style="font-size:10.5px;">${o.resources?.ram_free_gb ?? "—"} GB</span></div>
           <div class="insp-row"><span class="insp-field-label">Disk Free</span><span class="mono" style="font-size:10.5px;">${o.resources?.disk_free_gb ?? 0} GB</span></div>
         </div>
@@ -187,6 +197,26 @@ export function createInspectorController({
         });
         showToast(vOk ? "VAD set to adaptive auto" : "VAD update failed", vOk ? "ok" : "error");
         if (vOk) refreshInspectorTab();
+      });
+      $("vitals-ttl-set-btn")?.addEventListener("click", async () => {
+        const raw = Number($("vitals-ttl-input")?.value);
+        if (!Number.isFinite(raw) || raw < 10 || raw > 86400) return showToast("Enter 10–86400 seconds", "error");
+        const { ok: cOk } = await fetchJson("/api/vitals/study-cache", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ttl_s: raw }),
+        });
+        showToast(cOk ? `Scholar cache locked to ${raw}s` : "Update failed", cOk ? "ok" : "error");
+        if (cOk) refreshInspectorTab();
+      });
+      $("vitals-ttl-auto-btn")?.addEventListener("click", async () => {
+        const { ok: cOk } = await fetchJson("/api/vitals/study-cache", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ttl_s: null }),
+        });
+        showToast(cOk ? "Scholar cache set to adaptive TTL" : "Update failed", cOk ? "ok" : "error");
+        if (cOk) refreshInspectorTab();
       });
       $("vitals-heal-btn")?.addEventListener("click", async () => {
         const btn = $("vitals-heal-btn");
