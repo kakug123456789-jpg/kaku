@@ -92,6 +92,23 @@ class TestGoalsStoreAndConfirmFlow(unittest.TestCase):
             self.assertIn("Due soon (1): Review graphs [DSA]", brief)
             self.assertIn("Untouched >7d (1): Clean benchmarks", brief)
 
+    def test_project_portfolio_rollup(self):
+        with tempfile.TemporaryDirectory() as td:
+            mem = MemoryManager(db_path=os.path.join(td, "port.sqlite"))
+            store = GoalsStore(mem)
+            g1 = store.add_goal("Build UI", linked_project="KAKU")
+            store.update_goal(g1["id"], status="done")
+            store.add_goal("Add RAG eval", linked_project="kaku")
+            store.add_goal("Revise DP", linked_project="DSA")
+            store.add_goal("Unlinked task")
+
+            rollup = store.project_portfolio_summary()
+            self.assertEqual(len(rollup), 2)
+            kaku_p = next(p for p in rollup if p["project"].lower() == "kaku")
+            self.assertEqual(kaku_p["done"], 1)
+            self.assertEqual(kaku_p["open"], 1)
+            self.assertEqual(kaku_p["open_items"], ["Add RAG eval"])
+
 
 if __name__ == "__main__":
     unittest.main()

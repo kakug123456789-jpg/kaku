@@ -266,3 +266,37 @@ class GoalsStore:
         if stale:
             parts.append(f"Untouched >{stale_days}d ({len(stale)}): " + "; ".join(stale[:3]))
         return "\n".join(parts)
+
+    def project_portfolio_summary(self) -> List[Dict[str, object]]:
+        """Rolls up goals tagged with linked_project into lightweight portfolio cards."""
+        all_goals = self.list_goals(statuses=None, limit=200)
+        grouped: Dict[str, Dict[str, object]] = {}
+        for g in all_goals:
+            raw_proj = (g.get("linked_project") or "").strip()
+            if not raw_proj:
+                continue
+            key = raw_proj.lower()
+            entry = grouped.get(key)
+            if entry is None:
+                entry = {
+                    "project": raw_proj,
+                    "done": 0,
+                    "open": 0,
+                    "dropped": 0,
+                    "last_activity": str(g.get("updated_at") or ""),
+                    "open_items": [],
+                }
+                grouped[key] = entry
+            st = g.get("status")
+            if st == "done":
+                entry["done"] = int(entry["done"]) + 1
+            elif st == "dropped":
+                entry["dropped"] = int(entry["dropped"]) + 1
+            else:
+                entry["open"] = int(entry["open"]) + 1
+                if len(entry["open_items"]) < 3:
+                    entry["open_items"].append(str(g.get("text") or ""))
+            upd = str(g.get("updated_at") or "")
+            if upd > str(entry["last_activity"]):
+                entry["last_activity"] = upd
+        return sorted(grouped.values(), key=lambda x: str(x["last_activity"]), reverse=True)

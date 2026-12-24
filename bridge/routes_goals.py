@@ -108,6 +108,14 @@ async def api_set_calendar_folder(req: CalendarFolderRequest):
     return {"ok": True, "folder": clean, "events": load_upcoming_ics_events(clean, days_ahead=7)}
 
 
+@router.get("/api/goals/portfolio")
+async def api_goals_portfolio():
+    store = _get_store(_srv())
+    if not store:
+        return {"ok": True, "projects": []}
+    return {"ok": True, "projects": store.project_portfolio_summary()}
+
+
 @router.get("/api/goals/reminders/status")
 async def api_reminders_status():
     return {"ok": True, **_srv().reminder_scheduler.status()}

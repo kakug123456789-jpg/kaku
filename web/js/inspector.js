@@ -441,6 +441,8 @@ export function createInspectorController({
     const weakAreas = (weakRes.ok && weakRes.data?.weak_areas) || [];
     const dsaRes = await fetchJson("/api/study/dsa").catch(() => ({ ok: false, data: { logs: [] } }));
     const dsaLogs = (dsaRes.ok && dsaRes.data?.logs) || [];
+    const portRes = await fetchJson("/api/goals/portfolio").catch(() => ({ ok: false, data: { projects: [] } }));
+    const portfolioProjects = (portRes.ok && portRes.data?.projects) || [];
     if (isStale()) return;
     body.innerHTML = `
       <div class="insp-card">
@@ -556,6 +558,24 @@ export function createInspectorController({
         <input type="text" class="insp-input" id="rag-path" placeholder="Folder/file path (.md, .txt, .py, .ipynb, .pdf)" />
         <button type="button" class="btn-primary-sm" id="rag-index-btn">Index Study Material</button>
         ${hasPypdf ? "" : `<span class="ctx-note">PDF extraction needs optional <code>pypdf</code>; text/markdown/notebooks index offline now.</span>`}
+      </div>
+      <div class="insp-card">
+        <span class="insp-field-label">Projects Portfolio (${portfolioProjects.length})</span>
+        <div class="insp-list">
+          ${
+            portfolioProjects.length
+              ? portfolioProjects.map((p) => {
+                  const last = p.last_activity ? String(p.last_activity).replace("T", " ").slice(0, 10) : "—";
+                  const nextUp = (p.open_items || []).slice(0, 2).map((t) => escapeHtml(t)).join(" · ");
+                  return `<div class="goal-row">
+                    <div class="insp-row"><span style="font-size:12px;font-weight:500;">#${escapeHtml(p.project)}</span><span class="mono" style="font-size:10px;color:var(--text-muted);">${p.done} done · ${p.open} open</span></div>
+                    <span class="mono" style="font-size:9.5px;color:var(--text-muted);">Last activity: ${escapeHtml(last)}</span>
+                    ${nextUp ? `<span style="font-size:11px;color:var(--text-secondary);">Open: ${nextUp}</span>` : ""}
+                  </div>`;
+                }).join("")
+              : `<span class="ctx-note">Tag any goal with a <code>#project</code> name above to roll it up here.</span>`
+          }
+        </div>
       </div>
       <div class="insp-card">
         <div class="insp-row">
