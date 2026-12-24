@@ -28,6 +28,10 @@ class GoalUpdateRequest(BaseModel):
     clear_due: bool = False
 
 
+class ReminderToggleRequest(BaseModel):
+    enabled: bool
+
+
 def _srv():
     import bridge.server as srv
     return srv
@@ -50,6 +54,18 @@ async def api_goals_brief(stale_days: int = 7):
         return {"ok": True, "brief": ""}
     brief = store.build_briefing(stale_days=max(1, min(90, int(stale_days))))
     return {"ok": True, "brief": brief}
+
+
+@router.get("/api/goals/reminders/status")
+async def api_reminders_status():
+    return {"ok": True, **_srv().reminder_scheduler.status()}
+
+
+@router.post("/api/goals/reminders/toggle")
+async def api_reminders_toggle(req: ReminderToggleRequest):
+    srv = _srv()
+    srv.reminder_scheduler.set_enabled(req.enabled)
+    return {"ok": True, **srv.reminder_scheduler.status()}
 
 
 @router.get("/api/goals")

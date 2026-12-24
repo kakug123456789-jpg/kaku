@@ -52,6 +52,7 @@ from brain.llm.catalog import build_models_payload
 from brain.modes.mode_manager import MODE_SPECS
 from brain.stt.whisper_engine import FasterWhisperEngine
 from bridge.audio_pipeline import AudioPipeline
+from bridge.reminders import ReminderScheduler
 from bridge.routes_goals import router as goals_router
 from bridge.routes_memory import router as memory_router
 from bridge.routes_sessions import router as sessions_router
@@ -79,6 +80,7 @@ agent: Optional[KakuAgent] = None
 _agent_error: Optional[str] = None
 pipeline_task: Optional[asyncio.Task] = None
 watchdog_task: Optional[asyncio.Task] = None
+reminder_task: Optional[asyncio.Task] = None
 _agent_retry_task: Optional[asyncio.Task] = None
 _model_switch_task: Optional[asyncio.Task] = None
 
@@ -175,6 +177,11 @@ audio_pipeline = AudioPipeline(
     on_mode_changed=_notify_mode_changed,
 )
 
+reminder_scheduler = ReminderScheduler(
+    get_agent=lambda: agent,
+    manager=manager,
+)
+
 
 async def _agent_retry_loop() -> None:
     global agent, _agent_error
@@ -223,7 +230,7 @@ async def _warmup_agent() -> None:
 
 @asynccontextmanager
 async def _app_lifespan(_app: FastAPI):
-    global agent, _agent_error, pipeline_task, watchdog_task, _agent_retry_task
+    global agent, _agent_error, pipeline_task, watchdog_task, reminder_task, _agent_retry_task
     metrics.server_start_time = time.time()
     try:
         agent = await asyncio.to_thread(KakuAgent)
@@ -236,10 +243,11 @@ async def _app_lifespan(_app: FastAPI):
         _agent_retry_task = asyncio.create_task(_agent_retry_loop())
     pipeline_task = asyncio.create_task(audio_pipeline.run_worker())
     watchdog_task = asyncio.create_task(audio_pipeline.run_watchdog())
+    reminder_task = asyncio.create_task(reminder_scheduler.run_loop())
     try:
         yield
     finally:
-        for t in (pipeline_task, watchdog_task, _agent_retry_task):
+        for t in (pipeline_task, watchdog_task, reminder_task, _agent_retry_task):
             if t:
                 t.cancel()
         if agent:

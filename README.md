@@ -63,6 +63,9 @@ kaku/
 
 ---
 
+## Offline Reminders Limitation
+Goal reminders use a local `asyncio` scheduler and native Windows Toast notifications (zero cloud push or hidden OS background service). **KAKU must be running for reminders to fire.** Missed/overdue reminders surface in the `/brief` session-start briefing the next time you open KAKU.
+
 ## Quickstart & Verification (Windows)
 - **Desktop Launch**: Double-click **KAKU** on your Desktop (`launch_kaku.vbs`). Auto-starts Ollama if needed and recycles stale server builds automatically.
 - **Bridge Server**: `python main.py --mode server`

@@ -1031,6 +1031,10 @@ function connectWebSocket() {
       if (msg.event === "speech_interrupted") { setSpeaking(false); appendSystemEvent("Speech interrupted · Listening"); return; }
       if (msg.event === "mode_changed" && msg.mode) return updateActiveModeUI(msg.mode);
       if (msg.event === "model_status") updateEnginePill(msg.state, msg.model);
+      if (msg.event === "goal_reminder" && msg.goal) {
+        showToast(`Reminder: ${msg.goal.text}`, "ok");
+        if (state.inspectorOpen && state.inspectorTab === "memory") refreshInspectorTab();
+      }
     } catch {}
   };
   ws.onclose = () => {

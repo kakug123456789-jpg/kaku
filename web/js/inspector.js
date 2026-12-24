@@ -426,12 +426,14 @@ export function createInspectorController({
     const usageSuggestions = (nudgeRes.ok && nudgeRes.data?.suggestions) || [];
     const goalsRes = await fetchJson("/api/goals").catch(() => ({ ok: false, data: { goals: [] } }));
     const goals = (goalsRes.ok && goalsRes.data?.goals) || [];
+    const remRes = await fetchJson("/api/goals/reminders/status").catch(() => ({ ok: false, data: { enabled: true } }));
+    const remOn = remRes.ok ? remRes.data?.enabled !== false : true;
     if (isStale()) return;
     body.innerHTML = `
       <div class="insp-card">
         <div class="insp-row">
           <span class="insp-field-label">Active Goals (${goals.filter((g) => g.status === "open" || g.status === "in_progress").length})</span>
-          <span class="mono" style="font-size:10px;color:var(--text-muted);">${goals.length} total</span>
+          <button type="button" class="btn-ghost" id="goals-rem-toggle" style="height:22px;padding:0 8px;font-size:10px;" title="Native Windows Toast reminders (fires while KAKU is running)">Toasts: ${remOn ? "ON" : "OFF"}</button>
         </div>
         <div class="insp-list" id="goals-list">
           ${
@@ -505,6 +507,15 @@ export function createInspectorController({
         }
         ${usageSuggestions.length ? `<div class="ctx-note" style="color:var(--accent);">${usageSuggestions.length} pending default suggestion(s) in Model Picker.</div>` : ""}
       </div>`;
+    $("goals-rem-toggle")?.addEventListener("click", async () => {
+      const { ok } = await fetchJson("/api/goals/reminders/toggle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: !remOn }),
+      });
+      showToast(ok ? `Toast reminders ${!remOn ? "enabled" : "paused"}` : "Update failed", ok ? "ok" : "error");
+      if (ok) refreshInspectorTab();
+    });
     $("goal-add-btn")?.addEventListener("click", async () => {
       const text = $("goal-text-input").value.trim();
       if (!text) return showToast("Enter a goal description", "error");
