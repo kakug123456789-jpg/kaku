@@ -1439,6 +1439,88 @@ textarea:focus-visible {
 .diff-hunk { color: var(--accent); background: rgba(56, 189, 248, 0.08); }
 .diff-meta { color: var(--text-muted); }
 
+/* ============================================================================
+   Unified Interactive States (hover / active-pressed / focus-visible / disabled)
+   ============================================================================ */
+.btn-ghost:active,
+.btn-icon:active,
+.btn-stop:active,
+.btn-send:active,
+.btn-primary-sm:active,
+.cmd-trigger:active,
+.engine-pill:active,
+.vitals-pill:active,
+.new-chat-btn:active,
+.mode-btn:active,
+.insp-tab:active,
+.insp-item:active,
+.mp-mode-tab:active,
+.mp-card:active,
+.starter-card:active,
+.option-chip:active,
+.followup-chip:active,
+.slash-item:active,
+.palette-item:active,
+.msg-copy-btn:active,
+.attach-btn:active,
+.scroll-bottom-btn:active,
+.dropzone-pill:active {
+  transform: translateY(1px) scale(0.985);
+}
+
+.mode-btn:active,
+.insp-item:active,
+.mp-card:active,
+.slash-item:active,
+.palette-item:active,
+.thread-row:active {
+  background: var(--bg-pressed);
+}
+
+.insp-tab:focus-visible,
+.mp-mode-tab:focus-visible,
+.mp-card:focus-visible,
+.slash-item:focus-visible,
+.followup-chip:focus-visible,
+.option-chip:focus-visible,
+.source-chip:focus-visible,
+.mode-btn:focus-visible,
+.dropzone-pill:focus-visible,
+.thread-row:focus-visible {
+  outline: 2px solid var(--mode-accent, var(--accent));
+  outline-offset: 2px;
+}
+
+.thread-row:focus-within .thread-pin-btn,
+.thread-row:focus-within .thread-del-btn {
+  opacity: 0.9;
+}
+
+button:disabled,
+.btn-ghost:disabled,
+.btn-icon:disabled,
+.btn-stop:disabled,
+.btn-primary-sm:disabled,
+.mode-btn:disabled,
+.insp-tab:disabled,
+.mp-mode-tab:disabled,
+.mp-card:disabled,
+.attach-btn:disabled,
+.style-select:disabled,
+input:disabled,
+select:disabled,
+textarea:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  pointer-events: none;
+  filter: saturate(0.5);
+}
+
+.toggle-label:has(input:disabled) {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 /* Mobile & Compact Screens */
 @media (max-width: 1080px) {
   .cap-strip { display: none; }
