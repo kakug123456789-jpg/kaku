@@ -181,6 +181,7 @@ export function createInspectorController({
           </div>
           <div class="insp-row"><span class="insp-field-label">Wake Word</span><button type="button" class="btn-ghost" id="vitals-ww-btn" style="height:22px;padding:0 8px;font-size:10px;color:${ww.enabled ? "var(--emerald)" : "var(--text-secondary)"};">${ww.enabled ? "ON (Kill: Ctrl+Shift+M)" : "OFF (Opt-in)"}</button></div>
           <div class="ctx-note mono" style="font-size:9.5px;">${escapeHtml(ww.engine || "unavailable")} · ${escapeHtml(ww.note || "")}</div>
+          ${ww.false_positive_note ? `<div class="ctx-note mono" style="font-size:9.5px;color:var(--text-muted);">${escapeHtml(ww.false_positive_note)}</div>` : ""}
           <div class="insp-row"><span class="insp-field-label">Free RAM</span><span class="mono" style="font-size:10.5px;">${o.resources?.ram_free_gb ?? "—"} GB</span></div>
           <div class="insp-row"><span class="insp-field-label">Disk Free</span><span class="mono" style="font-size:10.5px;">${o.resources?.disk_free_gb ?? 0} GB</span></div>
         </div>

@@ -5,11 +5,16 @@ Supports openWakeWord with ultra-fast fallback matching.
 """
 
 import logging
+import os
 import re
 import numpy as np
 from typing import Optional
 
 logger = logging.getLogger("KakuWakeWord")
+
+_ROOT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_CUSTOM_HEY_KAKU_PATH = os.path.join(_ROOT_DIR, "models", "hey_kaku.onnx")
+_PRETRAINED_FALLBACK_MODEL = "hey_jarvis"
 
 
 _WAKE_TRIGGERS = [
@@ -31,8 +36,11 @@ class WakeWordDetector:
         # Explicit opt-in only: never silently always-on.
         self.enabled = bool(enabled)
         self.oww_model = None
+        self.active_model_label = ""
         self.oww_installed = False
         self.onnxruntime_installed = False
+        self.trigger_count = 0
+        self.chunks_processed = 0
         self.load_error: Optional[str] = None
         self._init_engine()
 
@@ -46,16 +54,38 @@ class WakeWordDetector:
         try:
             from openwakeword.model import Model
             self.oww_installed = True
-            logger.info("Initializing openWakeWord engine (model=%s)...", self.model_name)
-            self.oww_model = Model(wakeword_models=[self.model_name], inference_framework="onnx")
-            logger.info("✅ openWakeWord engine initialized successfully.")
         except ImportError:
             self.oww_installed = False
-            self.load_error = "openwakeword package not installed (onnxruntime ready)" if self.onnxruntime_installed else "openwakeword and onnxruntime not installed"
+            self.load_error = (
+                "openwakeword package not installed (onnxruntime ready)"
+                if self.onnxruntime_installed
+                else "openwakeword and onnxruntime not installed"
+            )
             logger.info("ℹ️ 'openwakeword' not installed. Running phrase verification fallback when opted in.")
-        except Exception as e:
-            self.load_error = str(e)
-            logger.warning("Could not load openWakeWord model (%s). Fallback active.", e)
+            return
+
+        # 1. Prefer user-trained models/hey_kaku.onnx if present.
+        candidates = []
+        if os.path.isfile(_CUSTOM_HEY_KAKU_PATH):
+            candidates.append((_CUSTOM_HEY_KAKU_PATH, "hey_kaku (custom ONNX)"))
+        if self.model_name and self.model_name != "hey_kaku":
+            candidates.append((self.model_name, f"{self.model_name} (ONNX)"))
+        # 2. Honest pretrained fallback: openWakeWord does not ship a stock hey_kaku.onnx.
+        candidates.append((_PRETRAINED_FALLBACK_MODEL, f"{_PRETRAINED_FALLBACK_MODEL} (pretrained ONNX)"))
+
+        last_err: Optional[str] = None
+        for spec, label in candidates:
+            try:
+                logger.info("Initializing openWakeWord engine (%s)...", label)
+                self.oww_model = Model(wakeword_models=[spec], inference_framework="onnx")
+                self.active_model_label = label
+                self.load_error = None
+                logger.info("✅ openWakeWord engine initialized (%s).", label)
+                return
+            except Exception as e:
+                last_err = str(e)
+        self.load_error = last_err or "no compatible ONNX wake-word model found"
+        logger.warning("Could not load openWakeWord model (%s). Phrase fallback active.", self.load_error)
 
     def set_enabled(self, enabled: bool) -> bool:
         self.enabled = bool(enabled)
@@ -64,18 +94,33 @@ class WakeWordDetector:
     def get_status(self) -> dict:
         engine = "openwakeword" if self.oww_model is not None else "phrase_fallback"
         if engine == "openwakeword":
-            note = f"Neural wake-word engine ready ({self.model_name})."
+            if "hey_jarvis" in self.active_model_label:
+                note = (
+                    f"Real ONNX model loaded ({self.active_model_label}); custom hey_kaku.onnx not present "
+                    f"in models/. Place trained weights at models/hey_kaku.onnx to use 'Hey Kaku'."
+                )
+            else:
+                note = f"Real ONNX wake-word engine ready ({self.active_model_label})."
+            fp_note = (
+                f"threshold={self.threshold:.2f} · triggers={self.trigger_count} "
+                f"(openWakeWord stock models target <0.5 false activations/hr in quiet rooms; raise threshold if chatty)"
+            )
         elif self.load_error:
             note = f"Neural wake-word unavailable ({self.load_error}); using phrase trigger fallback only."
+            fp_note = "Phrase fallback checks word boundaries post-STT (no neural false-positive rate)."
         else:
             note = "Using phrase trigger fallback."
+            fp_note = "Phrase fallback checks word boundaries post-STT."
         return {
             "enabled": self.enabled,
             "engine": engine,
-            "model_name": self.model_name,
+            "model_name": self.active_model_label or self.model_name,
             "model_loaded": self.oww_model is not None,
             "openwakeword_installed": self.oww_installed,
             "onnxruntime_installed": self.onnxruntime_installed,
+            "custom_hey_kaku_present": os.path.isfile(_CUSTOM_HEY_KAKU_PATH),
+            "trigger_count": self.trigger_count,
+            "false_positive_note": fp_note,
             "kill_switch": "Ctrl+Shift+M",
             "note": note,
         }
@@ -90,9 +135,11 @@ class WakeWordDetector:
         if self.oww_model:
             try:
                 audio_data = np.frombuffer(pcm_chunk, dtype=np.int16)
+                self.chunks_processed += 1
                 prediction = self.oww_model.predict(audio_data)
                 for mdl, score in prediction.items():
                     if score >= self.threshold:
+                        self.trigger_count += 1
                         logger.info("⚡ Wake word triggered: %s (score: %.2f)", mdl, score)
                         return True
             except Exception as e:
