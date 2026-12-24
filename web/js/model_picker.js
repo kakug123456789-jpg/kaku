@@ -46,12 +46,18 @@ export function createModelPickerController({
     if (state.modelPopoverOpen) renderModelPopover();
   }
 
-  async function chooseModeModel(modeId, modelName) {
+  async function chooseModeModel(modeId, modelName, forceRam = false) {
     const { ok, data } = await fetchJson("/api/modes/model", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mode: modeId, model: modelName }),
+      body: JSON.stringify({ mode: modeId, model: modelName, force_ram: forceRam }),
     });
+    if (data?.ram_warning) {
+      state.ramWarning = { modeId, modelName, ...data };
+      renderModelPopover();
+      return;
+    }
+    state.ramWarning = null;
     if (!ok) return showToast(data.error || "Could not switch model", "error");
     state.modes = data.modes || state.modes;
     if (data.active_mode) updateActiveModeUI(data.active_mode);
@@ -126,6 +132,17 @@ export function createModelPickerController({
         </div>`
       : "";
 
+    const ramWarn = state.ramWarning;
+    const ramWarnHtml = ramWarn
+      ? `<div class="mp-nudge" role="alert" style="border-color:var(--amber);">
+          <div class="mp-nudge-text">${escapeHtml(ramWarn.message || "Low RAM warning before loading heavy model.")}</div>
+          <div class="mp-nudge-actions">
+            <button type="button" class="btn-primary-sm" id="mp-ram-fallback">Use ${escapeHtml(ramWarn.fallback_model || "llama3.2:3b")}</button>
+            <button type="button" class="btn-ghost" id="mp-ram-proceed">Proceed Anyway</button>
+          </div>
+        </div>`
+      : "";
+
     pop.innerHTML = `
       <div class="mp-header">
         <div>
@@ -136,12 +153,15 @@ export function createModelPickerController({
         <button type="button" class="btn-icon" id="mp-close-btn" title="Close" style="width:25px;height:25px;">${icon("close", 12)}</button>
       </div>
       <div class="mp-mode-tabs">${modeTabs}</div>
+      ${ramWarnHtml}
       ${nudgeHtml}
       <div class="mp-list">${cards}</div>
       ${bgHtml}`;
 
     $("mp-close-btn")?.addEventListener("click", closeModelPopover);
     $("mp-reset-btn")?.addEventListener("click", () => chooseModeModel(targetMode.id, ""));
+    $("mp-ram-fallback")?.addEventListener("click", () => chooseModeModel(ramWarn.modeId, ramWarn.fallback_model || "llama3.2:3b", true));
+    $("mp-ram-proceed")?.addEventListener("click", () => chooseModeModel(ramWarn.modeId, ramWarn.modelName, true));
     $("mp-nudge-apply")?.addEventListener("click", async () => {
       await fetchJson("/api/memory/usage-nudges/dismiss", {
         method: "POST",

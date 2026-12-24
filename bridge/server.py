@@ -375,6 +375,7 @@ class ModeSelectRequest(BaseModel):
 class ModeModelRequest(BaseModel):
     mode: int = Field(..., ge=1, le=4)
     model: str = Field(default="", max_length=120)
+    force_ram: bool = False
 
 
 class AdaptiveRoutingRequest(BaseModel):
@@ -558,6 +559,10 @@ async def api_set_mode_model(req: ModeModelRequest):
     """Assigns or resets (empty string) the LLM model used for a specific mode (1..4)."""
     if not agent:
         return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready yet."})
+    if req.model.strip() and not req.force_ram and hasattr(agent.llm, "preflight_ram_check"):
+        check = agent.llm.preflight_ram_check(req.model.strip())
+        if check.get("warning"):
+            return {"ok": False, "ram_warning": True, **check}
     try:
         prev_model = agent.mode_manager.get_model_for_mode(req.mode)
         effective = agent.mode_manager.set_mode_model(req.mode, req.model)

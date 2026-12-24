@@ -28,6 +28,13 @@ _MODEL_PREFERENCE_ORDER = [
 
 
 _HEAVY_IDLE_TAGS = ("gemma4", "deepseek-r1", "qwen3.5")
+_ESTIMATED_MODEL_GB = {
+    "llama3.2:3b": 2.0,
+    "qwen2.5-coder:7b": 4.7,
+    "deepseek-r1:8b": 5.2,
+    "gemma4:e4b": 6.6,
+    "qwen3.5:9b": 6.6,
+}
 
 
 class OllamaClient:
@@ -357,6 +364,45 @@ class OllamaClient:
             return round(psutil.virtual_memory().available / (1024 ** 3), 2)
         except Exception:
             return 99.0
+
+    def preflight_ram_check(self, target_model: str, min_margin_gb: Optional[float] = None) -> Dict[str, object]:
+        """
+        Checks live available host RAM before loading any model heavier than llama3.2:3b.
+        Returns specific numbers so the UI can warn and let the user proceed or fall back.
+        """
+        model = (target_model or "").strip()
+        free_gb = self._available_ram_gb()
+        heavy_tags = ("gemma4", "qwen3.5", "deepseek-r1", "qwen2.5-coder")
+        is_heavy = any(tag in model.lower() for tag in heavy_tags)
+        margin_gb = round(
+            float(min_margin_gb) if min_margin_gb is not None else max(2.4, self._min_free_ram_gb + 1.0),
+            2,
+        )
+        est_gb = _ESTIMATED_MODEL_GB.get(model, 5.0 if is_heavy else 2.0)
+        if not is_heavy or free_gb >= margin_gb:
+            return {
+                "ok": True,
+                "warning": False,
+                "model": model,
+                "estimated_size_gb": est_gb,
+                "free_gb": free_gb,
+                "required_margin_gb": margin_gb,
+                "fallback_model": "llama3.2:3b",
+                "message": "",
+            }
+        return {
+            "ok": False,
+            "warning": True,
+            "model": model,
+            "estimated_size_gb": est_gb,
+            "free_gb": free_gb,
+            "required_margin_gb": margin_gb,
+            "fallback_model": "llama3.2:3b",
+            "message": (
+                f"Low RAM warning: only {free_gb:.2f} GB free (recommended margin: {margin_gb:.2f} GB) "
+                f"before loading {model} (~{est_gb:.1f} GB). Proceed anyway or fall back to llama3.2:3b?"
+            ),
+        }
 
     def _apply_ram_guard(self, target_model: str, available: Sequence[str] = ()) -> str:
         """Auto-downgrades heavy (>4 GB) models to llama3.2:3b under critical host RAM pressure."""
