@@ -123,6 +123,11 @@ export function createInspectorController({
       updateVitalsChip(data.score);
       const o = data.organs || {};
       const gpuStr = o.gpu?.available ? `${o.gpu.used_mb}/${o.gpu.total_mb} MB (${o.gpu.used_pct}%)` : "CPU fallback";
+      const rt = o.brain?.routing || {};
+      const adaptiveOn = o.brain?.adaptive_routing_enabled !== false;
+      const rtLabel = rt.selected_model
+        ? `${rt.tier || "normal"} → ${rt.selected_model} (${(rt.source || "default").replace(/_/g, " ")})`
+        : "awaiting query";
       const tone = data.score >= 80 ? "var(--emerald)" : data.score >= 50 ? "var(--amber)" : "var(--danger)";
       body.innerHTML = `
         <div class="insp-card">
@@ -131,6 +136,8 @@ export function createInspectorController({
         </div>
         <div class="insp-card">
           <div class="insp-row"><span class="insp-field-label">Brain (LLM)</span><span class="mono" style="font-size:10.5px;">${o.brain?.ok ? "OK" : "DOWN"} · ${escapeHtml(o.brain?.circuit_breaker || "closed")}</span></div>
+          <div class="insp-row"><span class="insp-field-label">Adaptive Route</span><button type="button" class="btn-ghost" id="vitals-adaptive-btn" style="height:22px;padding:0 8px;font-size:10px;">${adaptiveOn ? "ON" : "OFF"}</button></div>
+          <div class="ctx-note mono" style="font-size:10px;">${escapeHtml(rtLabel)}</div>
           <div class="insp-row"><span class="insp-field-label">GPU VRAM</span><span class="mono" style="font-size:10.5px;">${escapeHtml(gpuStr)}</span></div>
           <div class="insp-row"><span class="insp-field-label">Ears / STT</span><span class="mono" style="font-size:10.5px;">${escapeHtml(o.ears?.stt_device || "standby")} · ${o.ears?.audio_nodes ?? 0} node</span></div>
           <div class="insp-row"><span class="insp-field-label">Watchdog</span><span class="mono" style="font-size:10.5px;">${o.ears?.watchdog_recoveries ?? 0} recoveries</span></div>
@@ -141,6 +148,16 @@ export function createInspectorController({
         </div>
         <button type="button" class="btn-primary-sm" id="vitals-heal-btn">Run Self-Heal &amp; Backup</button>
         <div id="vitals-heal-log" class="ctx-note"></div>`;
+      $("vitals-adaptive-btn")?.addEventListener("click", async () => {
+        const next = !adaptiveOn;
+        const { ok: tOk } = await fetchJson("/api/vitals/adaptive-routing", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: next }),
+        });
+        showToast(tOk ? `Adaptive routing ${next ? "enabled" : "disabled"}` : "Update failed", tOk ? "ok" : "error");
+        if (tOk) refreshInspectorTab();
+      });
       $("vitals-heal-btn")?.addEventListener("click", async () => {
         const btn = $("vitals-heal-btn");
         btn.disabled = true;

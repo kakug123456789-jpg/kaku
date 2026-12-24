@@ -6,7 +6,130 @@ and how it helps the user across KAKU's 4 operational modes.
 
 from __future__ import annotations
 
-from typing import Dict, List, Sequence
+import re
+from typing import Dict, List, Optional, Sequence
+
+_CODE_SIGNAL_RE = re.compile(
+    r"(```|\b(def|class|import|async def|function|const|let|var|select\s+.+\s+from|traceback)\b|=>|;\s*$)",
+    re.IGNORECASE | re.MULTILINE,
+)
+_MATH_SYMBOL_RE = re.compile(
+    r"([∀∃∑∫√∂λ≤≥⇒≈≠πθσμ∞]|\\(frac|sum|int|sqrt|lim|partial|nabla)|O\([^)]+\)|d/d[a-z]|\^[0-9{])"
+)
+_DEEP_REASONING_RE = re.compile(
+    r"\b(prove|proof|derive|derivation|theorem|lemma|induction|big-o|complexity|eigenvalue|eigenvector|"
+    r"gradient|backprop|bayesian|first principles|architect|architecture|trade-?offs?|deadlock|"
+    r"race condition|multi-?step|step by step|formalize|optimize|refactor)\b",
+    re.IGNORECASE,
+)
+_TRIVIAL_RE = re.compile(
+    r"^(hi|hello|hey|yo|thanks|thank you|ok|okay|yes|no|sure|cool|nice|good (morning|afternoon|evening|night)|"
+    r"bye|goodbye|how are you|what time|what's the time|what is the time|today'?s date|who are you)\b[!.? ]*$",
+    re.IGNORECASE,
+)
+
+
+def classify_query_complexity(
+    query_text: Optional[str],
+    conversation_depth: int = 0,
+) -> Dict[str, object]:
+    """
+    Lightweight heuristic classifier mapping a query + conversation depth to a routing tier.
+    Gracefully falls back to 'normal' (recommended_model=None) for empty/missing/ambiguous inputs.
+    """
+    if not isinstance(query_text, str):
+        return {
+            "tier": "normal",
+            "score": 0,
+            "reasons": ["missing_query"],
+            "recommended_model": None,
+            "think": None,
+        }
+    text = query_text.strip()
+    if not text:
+        return {
+            "tier": "normal",
+            "score": 0,
+            "reasons": ["empty_query"],
+            "recommended_model": None,
+            "think": None,
+        }
+
+    score = 0
+    reasons: List[str] = []
+    words = text.split()
+    n_words = len(words)
+    n_chars = len(text)
+    depth = max(0, int(conversation_depth)) if isinstance(conversation_depth, (int, float)) else 0
+
+    has_code = bool(_CODE_SIGNAL_RE.search(text))
+    has_math = bool(_MATH_SYMBOL_RE.search(text))
+    deep_hits = len(_DEEP_REASONING_RE.findall(text))
+    is_trivial_greeting = bool(_TRIVIAL_RE.match(text))
+
+    if is_trivial_greeting:
+        score -= 3
+        reasons.append("greeting_or_ack")
+    elif n_chars <= 48 and n_words <= 8 and not has_code and not has_math and deep_hits == 0:
+        score -= 1
+        reasons.append("short_simple")
+
+    if n_chars >= 450 or n_words >= 80:
+        score += 3
+        reasons.append("long_prompt")
+    elif n_chars >= 220 or n_words >= 40:
+        score += 2
+        reasons.append("multi_sentence")
+
+    if has_code:
+        score += 2
+        reasons.append("code_block")
+    if has_math:
+        score += 3
+        reasons.append("math_symbols")
+    if deep_hits >= 2:
+        score += 3
+        reasons.append("multiple_reasoning_cues")
+    elif deep_hits == 1:
+        score += 2
+        reasons.append("reasoning_cue")
+
+    if depth >= 20:
+        score += 2
+        reasons.append("deep_thread")
+    elif depth >= 10:
+        score += 1
+        reasons.append("extended_thread")
+
+    if score <= -1:
+        return {
+            "tier": "trivial",
+            "score": score,
+            "reasons": reasons or ["trivial"],
+            "recommended_model": "llama3.2:3b",
+            "think": False,
+        }
+    if score >= 3:
+        if has_math or deep_hits > 0:
+            rec = "deepseek-r1:8b"
+        elif has_code:
+            rec = "qwen2.5-coder:7b"
+        else:
+            rec = "qwen3.5:9b"
+        return {
+            "tier": "hard",
+            "score": score,
+            "reasons": reasons,
+            "recommended_model": rec,
+            "think": rec in ("deepseek-r1:8b", "qwen3.5:9b"),
+        }
+    return {
+        "tier": "normal",
+        "score": score,
+        "reasons": reasons or ["ambiguous_default"],
+        "recommended_model": None,
+        "think": None,
+    }
 
 MODEL_CATALOG: Dict[str, Dict[str, object]] = {
     "llama3.2:3b": {

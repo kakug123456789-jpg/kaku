@@ -230,6 +230,7 @@ class TestBridgeAPI(unittest.TestCase):
             ("GET", "/api/sessions/{session_id}/export"),
             ("GET", "/api/vitals"),
             ("POST", "/api/vitals/heal"),
+            ("POST", "/api/vitals/adaptive-routing"),
             ("GET", "/api/telemetry"),
             ("POST", "/api/multimodal/analyze"),
             ("POST", "/api/memory/index"),
@@ -263,7 +264,7 @@ class TestBridgeAPI(unittest.TestCase):
             elif isinstance(r, APIWebSocketRoute):
                 actual.add(("WS", r.path))
         self.assertEqual(actual, expected)
-        self.assertEqual(len(actual), 39)
+        self.assertEqual(len(actual), 40)
 
 
 if __name__ == "__main__":

@@ -26,6 +26,7 @@ from brain.agent.prompts import (
     sanitize_reply,
     to_speech_text,
 )
+from brain.llm.catalog import classify_query_complexity
 from brain.llm.client import OllamaClient
 from brain.memory.memory_manager import MemoryManager
 from brain.modes.mode_manager import MODE_SPECS, ModeManager
@@ -104,6 +105,15 @@ class KakuAgent:
         self.last_options: List[str] = []
         self.last_sources: List[Dict[str, str]] = []
         self.last_thinking: str = ""
+        self.last_routing_decision: Dict[str, Any] = {
+            "tier": "normal",
+            "score": 0,
+            "reasons": ["initial"],
+            "base_model": self.mode_manager.current.primary_model,
+            "selected_model": self.mode_manager.current.primary_model,
+            "think": self.mode_manager.current.think_mode == "on",
+            "source": "static_default",
+        }
         self.actions = ActionRouter(self)
 
     def _personalized_address(self, fallback: str = "sir") -> str:
@@ -113,8 +123,59 @@ class KakuAgent:
     _sanitize_reply = staticmethod(sanitize_reply)
     _to_speech_text = staticmethod(to_speech_text)
 
+    def adaptive_routing_enabled(self) -> bool:
+        """True unless disabled via KAKU_ADAPTIVE_ROUTING=0 or SQLite preference 'adaptive_routing'='off'."""
+        env = (os.environ.get("KAKU_ADAPTIVE_ROUTING") or "").strip().lower()
+        if env in ("0", "false", "off", "no"):
+            return False
+        if self.memory is not None:
+            try:
+                pref = (self.memory.get_preference("adaptive_routing") or "").strip().lower()
+                if pref in ("0", "false", "off", "no"):
+                    return False
+            except Exception:
+                pass
+        return True
+
+    def set_adaptive_routing(self, enabled: bool) -> bool:
+        """Persists user override for adaptive complexity routing."""
+        if self.memory is not None:
+            self.memory.set_preference("adaptive_routing", "on" if enabled else "off")
+        return self.adaptive_routing_enabled()
+
+    def _current_conversation_depth(self) -> int:
+        if self.memory is None:
+            return 0
+        try:
+            sid = getattr(self.memory, "current_session_id", None)
+            if not sid:
+                return 0
+            return len(self.memory.get_recent_history(limit=24, session_id=sid))
+        except Exception:
+            return 0
+
+    def _record_routing_decision(
+        self,
+        *,
+        base_model: str,
+        selected_model: str,
+        think: bool,
+        source: str,
+        classification: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        info = classification or {"tier": "normal", "score": 0, "reasons": [source]}
+        self.last_routing_decision = {
+            "tier": str(info.get("tier") or "normal"),
+            "score": int(info.get("score") or 0),
+            "reasons": list(info.get("reasons") or [source]),
+            "base_model": base_model,
+            "selected_model": selected_model,
+            "think": bool(think),
+            "source": source,
+        }
+
     def _active_model_routing(self, query_text: str = "") -> Tuple[str, Tuple[str, ...], bool]:
-        """Returns (primary_model, fallback_models, think_enabled), honoring per-mode user overrides."""
+        """Returns (primary_model, fallback_models, think_enabled), honoring user overrides and adaptive complexity routing."""
         m = self.mode_manager.current
         override = self.mode_manager.get_model_override(m.id) if hasattr(self.mode_manager, "get_model_override") else None
         if override:
@@ -124,10 +185,72 @@ class KakuAgent:
             ) or (
                 m.think_mode == "auto" and bool(query_text) and is_deep_reasoning_query(query_text) and "qwen3" in override.lower()
             )
+            if query_text:
+                self._record_routing_decision(
+                    base_model=m.primary_model,
+                    selected_model=override,
+                    think=think_on,
+                    source="user_override",
+                )
             return override, fallbacks, think_on
-        if m.think_mode == "auto" and query_text and is_deep_reasoning_query(query_text):
+
+        if not query_text:
+            return m.primary_model, m.fallback_models, (m.think_mode == "on")
+
+        if not self.adaptive_routing_enabled():
+            # Preserve existing Mode 3 auto deepseek-r1 heuristic when adaptive routing is disabled
+            if m.think_mode == "auto" and is_deep_reasoning_query(query_text):
+                self._record_routing_decision(
+                    base_model=m.primary_model,
+                    selected_model="deepseek-r1:8b",
+                    think=True,
+                    source="adaptive_disabled",
+                )
+                return "deepseek-r1:8b", ("qwen3.5:9b", "gemma4:e4b", "llama3.2:3b"), True
+            think_on = (m.think_mode == "on")
+            self._record_routing_decision(
+                base_model=m.primary_model,
+                selected_model=m.primary_model,
+                think=think_on,
+                source="adaptive_disabled",
+            )
+            return m.primary_model, m.fallback_models, think_on
+
+        # Preserve explicit Mode 3 deep reasoning trigger first
+        if m.think_mode == "auto" and is_deep_reasoning_query(query_text):
+            cls = classify_query_complexity(query_text, self._current_conversation_depth())
+            self._record_routing_decision(
+                base_model=m.primary_model,
+                selected_model="deepseek-r1:8b",
+                think=True,
+                source="adaptive",
+                classification={**cls, "tier": "hard", "reasons": list(dict.fromkeys([*cls["reasons"], "deep_reasoning_keyword"]))},
+            )
             return "deepseek-r1:8b", ("qwen3.5:9b", "gemma4:e4b", "llama3.2:3b"), True
-        return m.primary_model, m.fallback_models, (m.think_mode == "on")
+
+        cls = classify_query_complexity(query_text, self._current_conversation_depth())
+        rec_model = cls.get("recommended_model")
+        if rec_model:
+            fallbacks = tuple(fb for fb in (m.primary_model, *m.fallback_models) if fb and fb != rec_model)
+            think_on = bool(cls.get("think")) or (m.think_mode == "on" and rec_model != "llama3.2:3b")
+            self._record_routing_decision(
+                base_model=m.primary_model,
+                selected_model=str(rec_model),
+                think=think_on,
+                source="adaptive",
+                classification=cls,
+            )
+            return str(rec_model), fallbacks, think_on
+
+        think_on = (m.think_mode == "on")
+        self._record_routing_decision(
+            base_model=m.primary_model,
+            selected_model=m.primary_model,
+            think=think_on,
+            source="static_default",
+            classification=cls,
+        )
+        return m.primary_model, m.fallback_models, think_on
 
     def _effective_max_tokens(self, deep_reasoning: bool = False) -> int:
         return effective_max_tokens(self.mode_manager.active_mode_id, self.llm_max_tokens, deep_reasoning=deep_reasoning)

@@ -8,11 +8,12 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from brain.memory.memory_manager import INTERNAL_PREF_KEYS
 from bridge.media import index_workspace_notes
 
 router = APIRouter()
 
-_INTERNAL_FACT_KEYS = ("active_mode", "mode_model_overrides")
+_INTERNAL_FACT_KEYS = INTERNAL_PREF_KEYS
 
 
 class MemoryIndexRequest(BaseModel):

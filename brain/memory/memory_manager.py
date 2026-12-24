@@ -17,6 +17,14 @@ import numpy as np
 logger = logging.getLogger("KakuMemory")
 
 
+INTERNAL_PREF_KEYS = frozenset({
+    "active_mode",
+    "mode_model_overrides",
+    "adaptive_routing",
+    "dismissed_mode_nudges",
+})
+
+
 class MemoryManager:
     def __init__(self, db_path: str = "data/kaku_memory.sqlite"):
         self.db_path = db_path
@@ -331,12 +339,11 @@ class MemoryManager:
 
     def list_user_facts(self) -> List[Dict[str, str]]:
         """Lists user-facing saved memories/preferences, excluding internal runtime keys."""
-        internal = {"active_mode", "mode_model_overrides"}
         prefs = self.get_all_preferences()
         return [
             {"key": k, "value": v}
             for k, v in sorted(prefs.items())
-            if k not in internal
+            if k not in INTERNAL_PREF_KEYS
         ]
 
     def set_user_name(self, name: str):
@@ -425,7 +432,7 @@ class MemoryManager:
         # Exclude user_name and internal UI/state keys so they don't confuse conversation topics
         other_prefs = {
             k: v for k, v in prefs.items()
-            if k not in ("user_name", "active_mode", "mode_model_overrides")
+            if k != "user_name" and k not in INTERNAL_PREF_KEYS
         }
         if other_prefs:
             pref_str = ", ".join(f"{k}: {v}" for k, v in other_prefs.items())

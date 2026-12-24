@@ -103,10 +103,12 @@ async def collect_vitals(
     score = 100
     issues: List[str] = []
 
-    # 1. Brain (Ollama + Circuit Breaker)
+    # 1. Brain (Ollama + Circuit Breaker + Adaptive Routing)
     llm_ok = False
     cb_state = "closed"
     active_model = ""
+    adaptive_routing_on = True
+    routing_decision: Dict[str, Any] = {}
     if agent:
         try:
             llm_ok = await agent.llm.check_health()
@@ -114,6 +116,9 @@ async def collect_vitals(
             llm_ok = False
         cb_state = agent.llm.circuit_state() if hasattr(agent.llm, "circuit_state") else "closed"
         active_model = agent.llm.active_model or agent._active_model_routing()[0]
+        if hasattr(agent, "adaptive_routing_enabled"):
+            adaptive_routing_on = bool(agent.adaptive_routing_enabled())
+        routing_decision = dict(getattr(agent, "last_routing_decision", {}) or {})
     if not agent:
         score -= 40
         issues.append("Agent core not initialized")
@@ -195,7 +200,13 @@ async def collect_vitals(
         "avg_response_ms": metrics.avg_response_ms(),
         "total_turns": metrics.total_turns_processed,
         "organs": {
-            "brain": {"ok": llm_ok, "model": active_model, "circuit_breaker": cb_state},
+            "brain": {
+                "ok": llm_ok,
+                "model": active_model,
+                "circuit_breaker": cb_state,
+                "adaptive_routing_enabled": adaptive_routing_on,
+                "routing": routing_decision,
+            },
             "gpu": gpu,
             "ears": {
                 "ok": stt_ready or not (agent and agent.mode_manager.can_use_mic()),

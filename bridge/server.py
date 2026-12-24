@@ -350,6 +350,10 @@ class ModeModelRequest(BaseModel):
     model: str = Field(default="", max_length=120)
 
 
+class AdaptiveRoutingRequest(BaseModel):
+    enabled: bool
+
+
 def _require_capability(capability: str) -> Optional[JSONResponse]:
     if not agent:
         return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready."})
@@ -705,6 +709,18 @@ async def api_vitals():
 async def api_vitals_heal():
     """Runs safe non-destructive self-healing, WAL optimization & rolling backup."""
     return await run_self_heal(agent, audio_pipeline, metrics, ROOT_DIR)
+
+
+@app.post("/api/vitals/adaptive-routing")
+async def api_set_adaptive_routing(req: AdaptiveRoutingRequest):
+    """Toggles complexity-based adaptive model routing on or off (persisted in SQLite)."""
+    if not agent:
+        return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready."})
+    if hasattr(agent, "set_adaptive_routing"):
+        enabled = agent.set_adaptive_routing(req.enabled)
+    else:
+        enabled = bool(req.enabled)
+    return {"ok": True, "adaptive_routing_enabled": enabled}
 
 
 @app.get("/api/telemetry")
