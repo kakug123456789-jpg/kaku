@@ -52,6 +52,7 @@ from brain.llm.catalog import build_models_payload
 from brain.modes.mode_manager import MODE_SPECS
 from brain.stt.whisper_engine import FasterWhisperEngine
 from bridge.audio_pipeline import AudioPipeline
+from bridge.routes_goals import router as goals_router
 from bridge.routes_memory import router as memory_router
 from bridge.routes_sessions import router as sessions_router
 from bridge.routes_studio import router as studio_router
@@ -323,6 +324,7 @@ if os.path.exists(WEB_DIR):
 app.include_router(sessions_router)
 app.include_router(studio_router)
 app.include_router(memory_router)
+app.include_router(goals_router)
 
 
 # ---------------------------------------------------------------------------

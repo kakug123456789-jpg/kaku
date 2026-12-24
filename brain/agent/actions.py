@@ -16,6 +16,7 @@ import webbrowser
 from typing import TYPE_CHECKING, List, Optional
 
 from brain.llm.catalog import describe_model
+from brain.memory.goals import GoalsStore, detect_goal_intent
 from brain.modes.mode_manager import MODE_SPECS
 from brain.tools.laptop_indexer import LaptopItem
 from brain.tools.project_studio import PROJECTS_ROOT
@@ -279,6 +280,21 @@ class ActionRouter:
                 return self.agent.tools.sleep_pc()
             return None
 
+        if ptype == "confirm_goal":
+            self._clear_pending()
+            if is_yes or "add" in words or "save" in words or "track" in words:
+                store = getattr(self.agent, "goals", None) or GoalsStore(self.agent.memory)
+                self.agent.goals = store
+                g = store.add_goal(
+                    pending["text"],
+                    due_at=pending.get("due_at"),
+                    linked_project=pending.get("linked_project") or None,
+                )
+                extra = f" (project: {g['linked_project']})" if g.get("linked_project") else ""
+                due_note = f", due {g['due_at']}" if g.get("due_at") else ""
+                return f"Goal saved: '{g['text']}'{extra}{due_note}."
+            return None
+
         return None
 
     @staticmethod
@@ -517,6 +533,18 @@ class ActionRouter:
 
         if any(p in user_lower for p in ("what time is it", "current time")) or user_lower == "time":
             return self.agent.tools.get_local_time()
+
+        goal_intent = detect_goal_intent(cleaned_text)
+        if goal_intent:
+            self.agent.pending_clarification = {
+                "type": "confirm_goal",
+                "text": goal_intent["text"],
+                "linked_project": goal_intent["linked_project"],
+                "due_at": None,
+            }
+            self.agent.last_options = ["Yes, add goal", "Cancel"]
+            proj_hint = f" [project: {goal_intent['linked_project']}]" if goal_intent["linked_project"] else ""
+            return f"Add '{goal_intent['text']}'{proj_hint} as a goal? (y/n)"
 
         rem_match = re.match(r"^(?:remember\s+that|remember:|save\s+(?:a\s+)?memory:?)\s+(.+)$", cleaned_text, re.IGNORECASE)
         if rem_match:

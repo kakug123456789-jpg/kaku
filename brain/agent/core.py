@@ -28,6 +28,7 @@ from brain.agent.prompts import (
 )
 from brain.llm.catalog import classify_query_complexity
 from brain.llm.client import OllamaClient
+from brain.memory.goals import GoalsStore
 from brain.memory.memory_manager import MemoryManager
 from brain.modes.mode_manager import MODE_SPECS, ModeManager
 from brain.stt.whisper_engine import FasterWhisperEngine
@@ -86,6 +87,7 @@ class KakuAgent:
             rag_keyword_weight=mem_cfg.rag_keyword_weight,
             rag_recency_half_life_days=mem_cfg.rag_recency_half_life_days,
         )
+        self.goals = GoalsStore(self.memory)
 
         self.tools = SystemTools()
         self.studio = ProjectStudio()
