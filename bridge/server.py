@@ -8,7 +8,6 @@ to `bridge.state`, `bridge.audio_pipeline`, and `bridge.media`.
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
 import logging
 import os
@@ -20,7 +19,7 @@ from typing import Optional
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -52,9 +51,10 @@ from brain.agent.core import KakuAgent
 from brain.llm.catalog import build_models_payload
 from brain.modes.mode_manager import MODE_SPECS
 from brain.stt.whisper_engine import FasterWhisperEngine
-from brain.tools.project_studio import PROJECTS_ROOT
 from bridge.audio_pipeline import AudioPipeline
-from bridge.media import index_workspace_notes, normalize_audio_to_wav_b64
+from bridge.routes_memory import router as memory_router
+from bridge.routes_sessions import router as sessions_router
+from bridge.routes_studio import router as studio_router
 from bridge.vitals import collect_vitals, run_self_heal
 from bridge.state import (
     STATUS_CACHE_TTL,
@@ -320,6 +320,10 @@ async def _unhandled_exception_handler(request: Request, exc: Exception):
 if os.path.exists(WEB_DIR):
     app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
 
+app.include_router(sessions_router)
+app.include_router(studio_router)
+app.include_router(memory_router)
+
 
 # ---------------------------------------------------------------------------
 # Request schemas (strictly validated)
@@ -337,10 +341,6 @@ class SpeakRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=12000)
 
 
-class SessionRenameRequest(BaseModel):
-    title: str = Field(..., min_length=1, max_length=100)
-
-
 class ModeSelectRequest(BaseModel):
     mode: int = Field(..., ge=1, le=4)
 
@@ -348,46 +348,6 @@ class ModeSelectRequest(BaseModel):
 class ModeModelRequest(BaseModel):
     mode: int = Field(..., ge=1, le=4)
     model: str = Field(default="", max_length=120)
-
-
-class MultimodalAnalyzeRequest(BaseModel):
-    media_b64: str = Field(..., min_length=1, max_length=16_500_000)
-    media_type: str = Field(default="image", max_length=16)
-    filename: str = Field(default="", max_length=255)
-    prompt: str = Field(
-        default="Inspect this input thoroughly and present your executive findings.",
-        max_length=4000,
-    )
-    speak: bool = False
-
-
-class MemoryIndexRequest(BaseModel):
-    path: str = Field(default="", max_length=512)
-
-
-class MemoryFactRequest(BaseModel):
-    key: str = Field(..., min_length=1, max_length=64)
-    value: str = Field(..., min_length=1, max_length=400)
-
-
-class StudySearchRequest(BaseModel):
-    query: str = Field(..., min_length=1, max_length=400)
-
-
-class StudioScaffoldRequest(BaseModel):
-    name: str = Field(..., min_length=1, max_length=120)
-    template: str = Field(default="ml_pipeline", max_length=40)
-
-
-class StudioSaveRequest(BaseModel):
-    path: str = Field(..., min_length=1, max_length=512)
-    content: str = Field(..., max_length=500000)
-    overwrite: bool = True
-
-
-class StudioDiffRequest(BaseModel):
-    path: str = Field(..., min_length=1, max_length=512)
-    content: str = Field(..., max_length=500000)
 
 
 def _require_capability(capability: str) -> Optional[JSONResponse]:
@@ -576,15 +536,6 @@ async def api_set_mode_model(req: ModeModelRequest):
         return JSONResponse(status_code=400, content={"ok": False, "error": str(exc)})
 
 
-@app.get("/api/session-stats")
-async def api_session_stats():
-    return {
-        "total_turns": metrics.total_turns_processed,
-        "uptime_seconds": metrics.uptime_seconds(),
-        "avg_response_ms": metrics.avg_response_ms(),
-    }
-
-
 @app.post("/api/chat")
 async def api_chat(req: ChatRequest, request: Request):
     client_ip = request.client.host if request.client else "unknown"
@@ -738,101 +689,6 @@ async def api_audio_speak(req: SpeakRequest):
     return {"ok": True, "bytes": len(tts_pcm or b"")}
 
 
-@app.get("/api/sessions")
-async def api_list_sessions():
-    if not agent:
-        return {"ok": True, "active_session_id": "", "sessions": []}
-    return {
-        "ok": True,
-        "active_session_id": agent.memory.current_session_id,
-        "sessions": agent.memory.list_sessions(limit=30),
-    }
-
-
-@app.post("/api/sessions/new")
-async def api_new_session():
-    if not agent:
-        return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready."})
-    agent.pending_clarification = None
-    agent.last_options = []
-    agent.last_sources = []
-    agent.last_thinking = ""
-    sid = agent.memory.start_fresh_session()
-    return {"ok": True, "session_id": sid, "sessions": agent.memory.list_sessions(limit=30)}
-
-
-@app.get("/api/sessions/{session_id}")
-async def api_get_session(session_id: str):
-    if not agent:
-        return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready."})
-    if not agent.memory.switch_session(session_id):
-        return JSONResponse(status_code=404, content={"ok": False, "error": "Session not found."})
-    agent.pending_clarification = None
-    agent.last_options = []
-    return {
-        "ok": True,
-        "session_id": session_id,
-        "messages": agent.memory.get_session_messages(session_id),
-    }
-
-
-@app.patch("/api/sessions/{session_id}")
-async def api_rename_session(session_id: str, req: SessionRenameRequest):
-    if not agent:
-        return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready."})
-    ok = agent.memory.rename_session(session_id, req.title)
-    if not ok:
-        return JSONResponse(status_code=404, content={"ok": False, "error": "Session not found."})
-    return {"ok": True, "sessions": agent.memory.list_sessions(limit=30)}
-
-
-@app.post("/api/sessions/{session_id}/pin")
-async def api_toggle_pin_session(session_id: str):
-    if not agent:
-        return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready."})
-    pinned = agent.memory.toggle_pin_session(session_id)
-    if pinned is None:
-        return JSONResponse(status_code=404, content={"ok": False, "error": "Session not found."})
-    return {"ok": True, "pinned": pinned, "sessions": agent.memory.list_sessions(limit=30)}
-
-
-@app.delete("/api/sessions/{session_id}")
-async def api_delete_session(session_id: str):
-    if not agent:
-        return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready."})
-    agent.memory.delete_session(session_id)
-    return {
-        "ok": True,
-        "active_session_id": agent.memory.current_session_id,
-        "sessions": agent.memory.list_sessions(limit=30),
-    }
-
-
-@app.get("/api/sessions/{session_id}/export")
-async def api_export_session(session_id: str):
-    if not agent:
-        return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready."})
-    import re as _re
-    safe_id = _re.sub(r"[^a-zA-Z0-9_-]", "", session_id)[:12] or "session"
-    md = agent.memory.export_session_markdown(session_id)
-    return PlainTextResponse(
-        content=md,
-        media_type="text/markdown",
-        headers={"Content-Disposition": f'attachment; filename="kaku-{safe_id}.md"'},
-    )
-
-
-@app.post("/api/chat/clear")
-async def api_chat_clear():
-    if agent:
-        agent.pending_clarification = None
-        agent.last_options = []
-        agent.last_sources = []
-        agent.last_thinking = ""
-        agent.memory.start_fresh_session()
-    return {"ok": True}
-
-
 @app.post("/api/audio/stop")
 async def api_audio_stop():
     await audio_pipeline.interrupt_speaking("ui_stop")
@@ -877,303 +733,6 @@ async def api_telemetry():
         "avg_response_ms": metrics.avg_response_ms(),
         "total_turns": metrics.total_turns_processed,
     }
-
-
-# ---------------------------------------------------------------------------
-# Mode-Specific Workspace Endpoints (Modes 3..9)
-# ---------------------------------------------------------------------------
-
-@app.post("/api/multimodal/analyze")
-async def api_multimodal_analyze(req: MultimodalAnalyzeRequest, request: Request):
-    client_ip = request.client.host if request.client else "unknown"
-    if rate_limiter.is_limited(client_ip):
-        return JSONResponse(status_code=429, content={"ok": False, "error": "Rate limit exceeded."})
-    denied = _require_capability("multimodal")
-    if denied:
-        return denied
-
-    raw_b64 = (req.media_b64 or "").strip()
-    if "," in raw_b64 and raw_b64.lower().startswith("data:"):
-        raw_b64 = raw_b64.split(",", 1)[1]
-    if not raw_b64:
-        return JSONResponse(status_code=400, content={"ok": False, "error": "No media payload provided."})
-
-    try:
-        raw_bytes = base64.b64decode(raw_b64, validate=True)
-    except Exception:
-        return JSONResponse(status_code=400, content={"ok": False, "error": "Invalid base64 media payload."})
-
-    if len(raw_bytes) > 12 * 1024 * 1024:
-        return JSONResponse(status_code=400, content={"ok": False, "error": "Media file exceeds the 12 MB limit."})
-
-    media_type = (req.media_type or "image").strip().lower()
-    ext = os.path.splitext(req.filename or "")[1]
-    try:
-        if media_type == "audio":
-            clean_b64 = await asyncio.to_thread(normalize_audio_to_wav_b64, raw_bytes, ext or "wav")
-        else:
-            clean_b64 = base64.b64encode(raw_bytes).decode("ascii")
-    except Exception as exc:
-        return JSONResponse(status_code=400, content={"ok": False, "error": str(exc)})
-
-    start_ts = time.time()
-    label = req.filename.strip() or f"uploaded {media_type}"
-    reply = await agent.analyze_media(clean_b64, req.prompt, media_label=label)
-    elapsed_ms = (time.time() - start_ts) * 1000.0
-
-    if req.speak and agent.mode_manager.can_use_speaker() and manager.active_audio_sockets:
-        tts_pcm = await asyncio.to_thread(agent.synthesize_safe, reply)
-        if tts_pcm:
-            audio_pipeline.extend_ignore_window(len(tts_pcm) / 32000.0)
-            await manager.send_audio_to_clients(tts_pcm)
-
-    active_model = agent.llm.active_model or agent._active_model_routing()[0]
-    await manager.broadcast_event({
-        "event": "response",
-        "text": reply,
-        "options": [],
-        "sources": [],
-        "thinking": str(getattr(agent, "last_thinking", "") or ""),
-        "model": active_model,
-        "source": "multimodal",
-    })
-    return {
-        "ok": True,
-        "reply": reply,
-        "thinking": str(getattr(agent, "last_thinking", "") or ""),
-        "model": active_model,
-        "latency_ms": round(elapsed_ms, 1),
-    }
-
-
-@app.post("/api/memory/index")
-async def api_memory_index(req: MemoryIndexRequest, request: Request):
-    client_ip = request.client.host if request.client else "unknown"
-    if rate_limiter.is_limited(client_ip):
-        return JSONResponse(status_code=429, content={"ok": False, "error": "Rate limit exceeded."})
-    if not agent:
-        return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready."})
-    if agent.mode_manager.active_mode_id not in (2, 3, 4):
-        return JSONResponse(
-            status_code=403,
-            content={"ok": False, "error": "Semantic note indexing is unavailable in current mode."},
-        )
-    status_code, ok, detail = await index_workspace_notes(agent, req.path)
-    if not ok:
-        return JSONResponse(status_code=status_code, content={"ok": False, "error": detail})
-    return {
-        "ok": True,
-        "indexed_chunks": int(detail),
-        "embedding_model": agent.llm.embed_model,
-    }
-
-
-@app.get("/api/memory/facts")
-async def api_list_memory_facts():
-    if not agent:
-        return {"ok": True, "facts": []}
-    return {"ok": True, "facts": agent.memory.list_user_facts()}
-
-
-@app.post("/api/memory/facts")
-async def api_add_memory_fact(req: MemoryFactRequest):
-    if not agent:
-        return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready."})
-    import re as _re
-    key = _re.sub(r"[^a-z0-9_]+", "_", req.key.strip().lower()).strip("_")[:48]
-    if not key or key in ("active_mode", "mode_model_overrides"):
-        return JSONResponse(status_code=400, content={"ok": False, "error": "Reserved or invalid memory key."})
-    agent.memory.set_preference(key, req.value.strip())
-    return {"ok": True, "facts": agent.memory.list_user_facts()}
-
-
-@app.delete("/api/memory/facts/{key}")
-async def api_delete_memory_fact(key: str):
-    if not agent:
-        return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready."})
-    if key in ("active_mode", "mode_model_overrides"):
-        return JSONResponse(status_code=400, content={"ok": False, "error": "Cannot delete internal key."})
-    deleted = agent.memory.delete_preference(key)
-    if not deleted:
-        return JSONResponse(status_code=404, content={"ok": False, "error": "Memory fact not found."})
-    return {"ok": True, "facts": agent.memory.list_user_facts()}
-
-
-@app.post("/api/study/search")
-async def api_study_search(req: StudySearchRequest, request: Request):
-    client_ip = request.client.host if request.client else "unknown"
-    if rate_limiter.is_limited(client_ip):
-        return JSONResponse(status_code=429, content={"ok": False, "error": "Rate limit exceeded."})
-    denied = _require_capability("internet")
-    if denied:
-        return denied
-    res = await agent.study.search_and_gather(req.query)
-    return {"ok": True, "query": res.get("query"), "sources": res.get("sources", [])}
-
-
-@app.get("/api/tools/apps")
-async def api_tools_apps():
-    denied = _require_capability("apps")
-    if denied:
-        return denied
-    running = await asyncio.to_thread(agent.tools.list_running_apps)
-    agent.tools._indexer._ensure_cache()
-    return {
-        "ok": True,
-        "indexed_count": len(agent.tools._indexer._apps_cache),
-        "running": running,
-    }
-
-
-@app.get("/api/studio/files")
-async def api_studio_files(path: str = ""):
-    denied = _require_capability("files")
-    if denied:
-        return denied
-    if "\x00" in (path or ""):
-        return JSONResponse(status_code=400, content={"ok": False, "error": "Invalid path."})
-    target = agent.studio.resolve_path(path) if path.strip() else PROJECTS_ROOT
-    if not agent.studio._is_safe_path(target):
-        return JSONResponse(status_code=403, content={"ok": False, "error": "System directory access blocked."})
-    os.makedirs(PROJECTS_ROOT, exist_ok=True)
-    if not os.path.isdir(target):
-        return {"ok": True, "path": target, "parent": os.path.dirname(target), "entries": []}
-
-    entries = []
-    for name in sorted(os.listdir(target), key=lambda n: (not os.path.isdir(os.path.join(target, n)), n.lower()))[:80]:
-        full = os.path.join(target, name)
-        if not agent.studio._is_safe_path(full):
-            continue
-        is_dir = os.path.isdir(full)
-        try:
-            size_kb = 0.0 if is_dir else round(os.path.getsize(full) / 1024.0, 1)
-        except OSError:
-            size_kb = 0.0
-        entries.append({
-            "name": name,
-            "path": full,
-            "is_dir": is_dir,
-            "size_kb": size_kb,
-        })
-    parent_dir = os.path.dirname(os.path.abspath(target))
-    can_up = os.path.abspath(target) != os.path.abspath(parent_dir) and agent.studio._is_safe_path(parent_dir)
-    return {"ok": True, "path": target, "parent": parent_dir if can_up else "", "entries": entries}
-
-
-@app.get("/api/studio/read")
-async def api_studio_read(path: str):
-    """Returns raw file content (without CLI header prefixes) so editor saves stay exact."""
-    denied = _require_capability("files")
-    if denied:
-        return denied
-    if "\x00" in (path or ""):
-        return JSONResponse(status_code=400, content={"ok": False, "error": "Invalid path."})
-    target = agent.studio.resolve_path(path)
-    if not agent.studio._is_safe_path(target):
-        return JSONResponse(status_code=403, content={"ok": False, "error": "System or credential path blocked."})
-    if not os.path.isfile(target):
-        return JSONResponse(status_code=404, content={"ok": False, "error": f"File not found: {target}"})
-    max_chars = 120000
-    try:
-        with open(target, "r", encoding="utf-8", errors="replace") as f:
-            raw = f.read(max_chars + 1)
-        truncated = len(raw) > max_chars
-        return {
-            "ok": True,
-            "path": target,
-            "content": raw[:max_chars],
-            "truncated": truncated,
-        }
-    except Exception as exc:
-        logger.error("Studio read error for %s: %s", target, exc)
-        return JSONResponse(status_code=500, content={"ok": False, "error": "Could not read the requested file."})
-
-
-@app.post("/api/studio/diff")
-async def api_studio_diff(req: StudioDiffRequest):
-    """Returns a unified diff comparing on-disk file vs proposed editor content (plus git status)."""
-    import difflib
-    denied = _require_capability("files")
-    if denied:
-        return denied
-    if "\x00" in (req.path or ""):
-        return JSONResponse(status_code=400, content={"ok": False, "error": "Invalid path."})
-    target = agent.studio.resolve_path(req.path)
-    if not agent.studio._is_safe_path(target):
-        return JSONResponse(status_code=403, content={"ok": False, "error": "System or credential path blocked."})
-    if os.path.isfile(target):
-        try:
-            with open(target, "r", encoding="utf-8", errors="replace") as f:
-                disk_text = f.read(500000)
-        except Exception as exc:
-            logger.error("Diff read failed for %s: %s", target, exc)
-            return JSONResponse(status_code=500, content={"ok": False, "error": "Could not read file for diff."})
-    else:
-        disk_text = ""
-
-    diff_lines = list(
-        difflib.unified_diff(
-            disk_text.splitlines(),
-            (req.content or "").splitlines(),
-            fromfile=f"disk/{os.path.basename(target)}",
-            tofile=f"proposed/{os.path.basename(target)}",
-            lineterm="",
-        )
-    )
-    added = sum(1 for ln in diff_lines if ln.startswith("+") and not ln.startswith("+++"))
-    removed = sum(1 for ln in diff_lines if ln.startswith("-") and not ln.startswith("---"))
-
-    git_state = "untracked"
-    parent_dir = os.path.dirname(target)
-    if os.path.isdir(parent_dir):
-        try:
-            proc = subprocess.run(
-                ["git", "status", "--porcelain", "--", target],
-                cwd=parent_dir,
-                capture_output=True,
-                text=True,
-                timeout=3,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-            if proc.returncode == 0:
-                out = proc.stdout.strip()
-                git_state = out[:2].strip() if out else "clean"
-            else:
-                git_state = "no_git"
-        except Exception:
-            git_state = "no_git"
-
-    return {
-        "ok": True,
-        "path": target,
-        "has_changes": bool(diff_lines),
-        "added": added,
-        "removed": removed,
-        "git_state": git_state,
-        "diff": "\n".join(diff_lines[:400]),
-    }
-
-
-@app.post("/api/studio/save")
-async def api_studio_save(req: StudioSaveRequest):
-    denied = _require_capability("file_write")
-    if denied:
-        return denied
-    if "\x00" in (req.path or ""):
-        return JSONResponse(status_code=400, content={"ok": False, "error": "Invalid path."})
-    status, msg = agent.studio.write_project_file(req.path, req.content, overwrite=req.overwrite)
-    if status == "blocked":
-        return JSONResponse(status_code=403, content={"ok": False, "error": msg})
-    return {"ok": status == "written", "status": status, "message": msg}
-
-
-@app.post("/api/studio/scaffold")
-async def api_studio_scaffold(req: StudioScaffoldRequest):
-    denied = _require_capability("file_write")
-    if denied:
-        return denied
-    msg = agent.studio.scaffold_aiml_project(req.name, req.template)
-    return {"ok": True, "message": msg}
 
 
 # ---------------------------------------------------------------------------

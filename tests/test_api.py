@@ -202,6 +202,69 @@ class TestBridgeAPI(unittest.TestCase):
         finally:
             tmp.cleanup()
 
+    def test_all_39_routes_registered(self):
+        from fastapi.routing import APIRoute, APIWebSocketRoute
+
+        expected = {
+            ("GET", "/"),
+            ("GET", "/dashboard"),
+            ("GET", "/favicon.ico"),
+            ("GET", "/health"),
+            ("GET", "/api/status"),
+            ("GET", "/api/modes"),
+            ("POST", "/api/modes/select"),
+            ("GET", "/api/models"),
+            ("POST", "/api/modes/model"),
+            ("GET", "/api/session-stats"),
+            ("POST", "/api/chat"),
+            ("POST", "/api/chat/stream"),
+            ("POST", "/api/chat/clear"),
+            ("POST", "/api/audio/speak"),
+            ("POST", "/api/audio/stop"),
+            ("GET", "/api/sessions"),
+            ("POST", "/api/sessions/new"),
+            ("GET", "/api/sessions/{session_id}"),
+            ("PATCH", "/api/sessions/{session_id}"),
+            ("POST", "/api/sessions/{session_id}/pin"),
+            ("DELETE", "/api/sessions/{session_id}"),
+            ("GET", "/api/sessions/{session_id}/export"),
+            ("GET", "/api/vitals"),
+            ("POST", "/api/vitals/heal"),
+            ("GET", "/api/telemetry"),
+            ("POST", "/api/multimodal/analyze"),
+            ("POST", "/api/memory/index"),
+            ("GET", "/api/memory/facts"),
+            ("POST", "/api/memory/facts"),
+            ("DELETE", "/api/memory/facts/{key}"),
+            ("POST", "/api/study/search"),
+            ("GET", "/api/tools/apps"),
+            ("GET", "/api/studio/files"),
+            ("GET", "/api/studio/read"),
+            ("POST", "/api/studio/diff"),
+            ("POST", "/api/studio/save"),
+            ("POST", "/api/studio/scaffold"),
+            ("WS", "/ws/audio"),
+            ("WS", "/ws/events"),
+        }
+        def _iter_routes(routes):
+            for r in routes:
+                orig = getattr(r, "original_router", None)
+                if orig is not None:
+                    yield from _iter_routes(orig.routes)
+                else:
+                    yield r
+
+        actual = set()
+        for r in _iter_routes(bridge_server.app.routes):
+            if isinstance(r, APIRoute):
+                for m in r.methods:
+                    if m not in ("HEAD", "OPTIONS"):
+                        actual.add((m, r.path))
+            elif isinstance(r, APIWebSocketRoute):
+                actual.add(("WS", r.path))
+        self.assertEqual(actual, expected)
+        self.assertEqual(len(actual), 39)
+
 
 if __name__ == "__main__":
     unittest.main()
