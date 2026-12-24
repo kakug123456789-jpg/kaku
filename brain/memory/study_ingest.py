@@ -53,6 +53,14 @@ def _extract_pdf_text(fpath: str) -> Tuple[str, Optional[str]]:
 
     try:
         reader = pypdf.PdfReader(fpath)
+        if getattr(reader, "is_encrypted", False):
+            # Only attempt blank-password decrypt; never guess passwords.
+            try:
+                dec = reader.decrypt("")
+            except Exception:
+                dec = 0
+            if not dec:
+                return "", "PDF is password-protected; unlock a local copy before indexing"
         pages: List[str] = []
         for page in reader.pages[:80]:
             txt = (page.extract_text() or "").strip()
@@ -63,6 +71,11 @@ def _extract_pdf_text(fpath: str) -> Tuple[str, Optional[str]]:
             return "", "PDF appears scanned or has no extractable text layer"
         return joined, None
     except Exception as exc:
+        msg = str(exc).lower()
+        if "cryptography" in msg or "aes" in msg:
+            return "", "PDF uses AES encryption requiring optional package 'cryptography'"
+        if "eof" in msg or "stream" in msg or "header" in msg or "pdf" in msg or "invalid" in msg:
+            return "", f"PDF appears corrupted or unreadable ({exc})"
         return "", f"PDF extraction failed: {exc}"
 
 
