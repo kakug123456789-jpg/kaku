@@ -19,6 +19,7 @@ from brain.agent.planner import TaskPlanner, is_multistep_builder_request
 from brain.llm.catalog import describe_model
 from brain.memory.date_parse import parse_due_date
 from brain.memory.goals import GoalsStore, detect_goal_intent
+from brain.memory.practice import PracticeStore, parse_dsa_log_command
 from brain.modes.mode_manager import MODE_SPECS
 from brain.tools.laptop_indexer import LaptopItem
 from brain.tools.project_studio import PROJECTS_ROOT
@@ -723,6 +724,18 @@ class ActionRouter:
             store = getattr(self.agent, "goals", None) or GoalsStore(self.agent.memory)
             self.agent.goals = store
             return store.build_briefing() or "No overdue, upcoming, or stale goals right now."
+
+        if user_lower in ("/weak-areas", "weak areas", "weak-areas", "show weak areas"):
+            practice = getattr(self.agent, "practice", None) or PracticeStore(self.agent.memory)
+            self.agent.practice = practice
+            return practice.format_weak_areas_text()
+
+        dsa_entry = parse_dsa_log_command(cleaned_text)
+        if dsa_entry:
+            practice = getattr(self.agent, "practice", None) or PracticeStore(self.agent.memory)
+            self.agent.practice = practice
+            rec = practice.log_dsa(**dsa_entry)
+            return f"Logged DSA practice: **{rec['topic']}** ({rec['difficulty']}, {rec['outcome']}). View in Inspector → Memory or run `/weak-areas`."
 
         # Sequential action chains within active mode permissions (never bypasses write/delete gates)
         chain_steps = split_action_chain(cleaned_text)

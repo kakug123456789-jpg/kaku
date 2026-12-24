@@ -24,6 +24,13 @@ class QuizLogRequest(BaseModel):
     outcome: str = Field(..., min_length=1, max_length=16)
 
 
+class DsaLogRequest(BaseModel):
+    topic: str = Field(..., min_length=1, max_length=80)
+    difficulty: str = Field(default="medium", max_length=16)
+    outcome: str = Field(default="solved", max_length=16)
+    note: str = Field(default="", max_length=240)
+
+
 def _srv():
     import bridge.server as srv
     return srv
@@ -157,4 +164,34 @@ async def api_study_quiz_log_delete(attempt_id: str):
         return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready."})
     if not store.delete_quiz_attempt(attempt_id):
         return JSONResponse(status_code=404, content={"ok": False, "error": "Quiz record not found."})
+    return {"ok": True}
+
+
+@router.get("/api/study/dsa")
+async def api_study_dsa_list(limit: int = 40):
+    store = _get_practice(_srv())
+    if not store:
+        return {"ok": True, "logs": []}
+    return {"ok": True, "logs": store.list_dsa_logs(limit=limit)}
+
+
+@router.post("/api/study/dsa")
+async def api_study_dsa_add(req: DsaLogRequest):
+    store = _get_practice(_srv())
+    if not store:
+        return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready."})
+    try:
+        rec = store.log_dsa(req.topic, req.difficulty, req.outcome, req.note)
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"ok": False, "error": str(exc)})
+    return {"ok": True, "log": rec, "weak_areas": store.get_weak_areas()}
+
+
+@router.delete("/api/study/dsa/{log_id}")
+async def api_study_dsa_delete(log_id: str):
+    store = _get_practice(_srv())
+    if not store:
+        return JSONResponse(status_code=503, content={"ok": False, "error": "Agent not ready."})
+    if not store.delete_dsa_log(log_id):
+        return JSONResponse(status_code=404, content={"ok": False, "error": "DSA log not found."})
     return {"ok": True}

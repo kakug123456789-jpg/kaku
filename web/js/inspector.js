@@ -439,6 +439,8 @@ export function createInspectorController({
     const hasPypdf = Boolean(studyRes.ok && studyRes.data?.pypdf_available);
     const weakRes = await fetchJson("/api/study/weak-areas").catch(() => ({ ok: false, data: { weak_areas: [] } }));
     const weakAreas = (weakRes.ok && weakRes.data?.weak_areas) || [];
+    const dsaRes = await fetchJson("/api/study/dsa").catch(() => ({ ok: false, data: { logs: [] } }));
+    const dsaLogs = (dsaRes.ok && dsaRes.data?.logs) || [];
     if (isStale()) return;
     body.innerHTML = `
       <div class="insp-card">
@@ -558,13 +560,37 @@ export function createInspectorController({
       <div class="insp-card">
         <div class="insp-row">
           <span class="insp-field-label">Weak Areas (${weakAreas.length})</span>
-          <span class="mono" style="font-size:9.5px;color:var(--text-muted);">/quiz &lt;topic&gt;</span>
+          <span class="mono" style="font-size:9.5px;color:var(--text-muted);">/quiz · /weak-areas</span>
         </div>
         ${
           weakAreas.length
             ? weakAreas.slice(0, 10).map((w) => `<div class="insp-row"><span style="font-size:11.5px;">${escapeHtml(w.topic)} <span class="mono" style="font-size:9.5px;color:var(--text-muted);">[${escapeHtml(w.source)}]</span></span><span class="mono" style="font-size:10px;color:${w.missed > 0 ? "var(--amber)" : "var(--emerald)"};">missed ${w.missed}/${w.attempts}</span></div>`).join("")
-            : `<span class="ctx-note">No drill records yet. Run <code>/quiz &lt;topic&gt;</code> and self-report cards.</span>`
+            : `<span class="ctx-note">No drill records yet. Run <code>/quiz &lt;topic&gt;</code> or log DSA practice below.</span>`
         }
+      </div>
+      <div class="insp-card">
+        <span class="insp-field-label">DSA Practice Log (${dsaLogs.length})</span>
+        <div class="insp-list" id="dsa-logs-list">
+          ${
+            dsaLogs.length
+              ? dsaLogs.slice(0, 12).map((d) => `<div class="insp-item"><span class="insp-item-name" style="flex-direction:column;align-items:flex-start;gap:1px;"><span class="mono" style="font-size:9.5px;color:${d.outcome === "solved" ? "var(--emerald)" : d.outcome === "partial" ? "var(--amber)" : "var(--danger-text)"};">${escapeHtml(d.difficulty)} · ${escapeHtml(d.outcome)}</span><span style="font-size:11.5px;">${escapeHtml(d.topic)}</span></span><button type="button" class="thread-del-btn" style="opacity:0.85;" data-del-dsa="${escapeHtml(d.id)}" title="Delete log">${icon("close", 11)}</button></div>`).join("")
+              : `<span class="ctx-note">Say <code>log: solved two-pointer, medium, got it</code> or add below.</span>`
+          }
+        </div>
+        <input type="text" class="insp-input" id="dsa-topic-input" placeholder="Topic (e.g. two-pointer, graphs)" />
+        <div class="code-header-actions">
+          <select class="insp-select" id="dsa-diff-select" style="flex:1;">
+            <option value="easy">Easy</option>
+            <option value="medium" selected>Medium</option>
+            <option value="hard">Hard</option>
+          </select>
+          <select class="insp-select" id="dsa-out-select" style="flex:1;">
+            <option value="solved">Solved</option>
+            <option value="partial">Partial</option>
+            <option value="missed">Missed</option>
+          </select>
+        </div>
+        <button type="button" class="btn-primary-sm" id="dsa-add-btn">Log DSA Session</button>
       </div>
       <div class="insp-card">
         <div class="insp-row">
@@ -711,6 +737,27 @@ export function createInspectorController({
         const { ok } = await fetchJson(`/api/memory/facts/${encodeURIComponent(k)}`, { method: "DELETE" });
         if (ok) {
           showToast(`Forgot ${k}`, "ok");
+          refreshInspectorTab();
+        }
+      });
+    });
+    $("dsa-add-btn")?.addEventListener("click", async () => {
+      const topic = $("dsa-topic-input").value.trim();
+      if (!topic) return showToast("Enter a DSA topic", "error");
+      const { ok, data } = await fetchJson("/api/study/dsa", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ topic, difficulty: $("dsa-diff-select").value, outcome: $("dsa-out-select").value }),
+      });
+      showToast(ok ? "DSA session logged" : data.error || "Failed", ok ? "ok" : "error");
+      if (ok) refreshInspectorTab();
+    });
+    body.querySelectorAll("[data-del-dsa]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const lid = btn.getAttribute("data-del-dsa");
+        const { ok } = await fetchJson(`/api/study/dsa/${encodeURIComponent(lid)}`, { method: "DELETE" });
+        if (ok) {
+          showToast("Log deleted", "ok");
           refreshInspectorTab();
         }
       });

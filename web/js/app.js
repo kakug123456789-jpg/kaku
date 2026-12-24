@@ -54,6 +54,7 @@ const SLASH_COMMANDS = [
   { cmd: "/lock", desc: "Switch to Lockdown (Private text)", run: async () => { await selectMode(1); } },
   { cmd: "/summarize", desc: "Summarize our thread in tight bullets", run: () => sendMessage("Summarize this conversation in crisp key bullets and action items.") },
   { cmd: "/quiz", desc: "Flashcards from study notes + weak-area log (/quiz <topic>)", run: (arg) => runFlashcardQuiz(arg) },
+  { cmd: "/weak-areas", desc: "Summarize under-practiced quiz & DSA topics", run: async () => { const r = await fetchJson("/api/study/weak-areas"); appendAssistantMessage(r.ok ? (r.data?.summary || "No weak areas yet.") : "Could not load weak areas."); } },
   { cmd: "/brief", desc: "Concise briefing of overdue, due-soon & stale goals", run: () => showGoalsBriefing(true) },
   { cmd: "/canvas", desc: "Open the Live Canvas drawer", run: () => { toggleInspector(true); switchInspectorTab("canvas"); } },
   { cmd: "/new", desc: "Start a fresh conversation thread", run: () => startNewChat() },
