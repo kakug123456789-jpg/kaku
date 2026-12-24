@@ -1,0 +1,102 @@
+/* KAKU Design System — Tokens, Reset & Base Primitives */
+
+/* ============================================================================
+   KAKU Mission Control — Industrial Obsidian Design System (v2.2)
+   Hairline borders · Disciplined hierarchy · Tabular numerals · Zero clutter
+   ============================================================================ */
+
+:root {
+  --bg-canvas: #090b0f;
+  --bg-rail: #0d1016;
+  --bg-surface: #11151d;
+  --bg-elevated: #161b25;
+  --bg-hover: rgba(255, 255, 255, 0.045);
+  --bg-active: rgba(56, 189, 248, 0.09);
+
+  --border-subtle: rgba(255, 255, 255, 0.075);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --border-accent: rgba(56, 189, 248, 0.36);
+
+  --text-primary: #f1f5f9;
+  --text-secondary: #9aa5b8;
+  --text-muted: #647084;
+
+  --accent: #38bdf8;
+  --accent-soft: rgba(56, 189, 248, 0.12);
+  --emerald: #22c55e;
+  --emerald-soft: rgba(34, 197, 94, 0.12);
+  --amber: #f59e0b;
+  --amber-soft: rgba(245, 158, 11, 0.12);
+  --violet: #a78bfa;
+  --violet-soft: rgba(167, 139, 250, 0.12);
+  --danger: #ef4444;
+  --danger-soft: rgba(239, 68, 68, 0.14);
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "Fira Code", ui-monospace, monospace;
+
+  --rail-w: 248px;
+  --inspector-w: 336px;
+  --topbar-h: 56px;
+  --content-max: 780px;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+/* Custom Hairline Scrollbars */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.1); border-radius: 999px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.18); }
+
+button, input, select, textarea {
+  font-family: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+
+svg.icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  display: block;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.hidden { display: none !important; }
+
+body[data-mode="1"] { --mode-glow: rgba(56, 189, 248, 0.08); --mode-accent: #38bdf8; }
+body[data-mode="2"] { --mode-glow: rgba(14, 165, 233, 0.11); --mode-accent: #38bdf8; }
+body[data-mode="3"] { --mode-glow: rgba(34, 197, 94, 0.10); --mode-accent: #34d399; }
+body[data-mode="4"] { --mode-glow: rgba(245, 158, 11, 0.10); --mode-accent: #fbbf24; }

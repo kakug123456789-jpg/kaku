@@ -43,10 +43,14 @@ class TestBridgeAPI(unittest.TestCase):
     def test_dashboard_and_modular_assets_served(self):
         r_html = self.client.get("/")
         self.assertEqual(r_html.status_code, 200)
-        self.assertIn("design-system.css", r_html.text)
+        self.assertIn("/static/css/tokens.css", r_html.text)
+        self.assertIn("/static/css/layout.css", r_html.text)
+        self.assertIn("/static/css/components.css", r_html.text)
+        self.assertIn("/static/css/markdown.css", r_html.text)
         self.assertIn("/static/js/app.js", r_html.text)
 
-        self.assertEqual(self.client.get("/static/css/design-system.css").status_code, 200)
+        for css in ("tokens.css", "layout.css", "components.css", "markdown.css"):
+            self.assertEqual(self.client.get(f"/static/css/{css}").status_code, 200)
         self.assertEqual(self.client.get("/static/js/icons.js").status_code, 200)
         self.assertEqual(self.client.get("/static/js/markdown.js").status_code, 200)
         self.assertEqual(self.client.get("/static/js/app.js").status_code, 200)

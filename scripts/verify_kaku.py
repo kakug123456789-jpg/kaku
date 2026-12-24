@@ -319,8 +319,11 @@ async def run_verification():
         check("Dashboard HTML served", dash_r.status_code == 200 and "KAKU" in dash_r.text)
 
         js_r = await client.get(f"{base_http}/static/js/app.js")
-        css_r = await client.get(f"{base_http}/static/css/design-system.css")
-        check("Dashboard JS & CSS served", js_r.status_code == 200 and css_r.status_code == 200)
+        css_rs = [
+            await client.get(f"{base_http}/static/css/{name}")
+            for name in ("tokens.css", "layout.css", "components.css", "markdown.css")
+        ]
+        check("Dashboard JS & CSS served", js_r.status_code == 200 and all(r.status_code == 200 for r in css_rs))
 
         status_r = await client.get(f"{base_http}/api/status")
         status_json = status_r.json()
