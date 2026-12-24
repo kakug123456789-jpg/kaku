@@ -62,6 +62,19 @@ _NEW_INTENT_PREFIXES = (
     "set volume", "lock ", "find ", "switch to mode", "mode ", "study mode",
 )
 
+_CHAIN_SPLIT_RE = re.compile(r"(?:,\s*then\s+|\s+and\s+then\s+)", re.IGNORECASE)
+_CHAIN_WRITE_RE = re.compile(r"\b(write|save|edit|modify|delete|remove|overwrite|rename|run|exec|scaffold|create)\b", re.IGNORECASE)
+_CHAIN_SAFE_START_RE = re.compile(r"^(?:open|launch|find|show|system status|time|what time)\b", re.IGNORECASE)
+
+
+def split_action_chain(text: str) -> List[str]:
+    """Splits explicit ', then ' / ' and then ' action chains (2..4 short steps)."""
+    raw = (text or "").strip().rstrip(".!")
+    parts = [p.strip() for p in _CHAIN_SPLIT_RE.split(raw) if p.strip()]
+    if 2 <= len(parts) <= 4 and _CHAIN_SAFE_START_RE.match(parts[0]):
+        return parts
+    return []
+
 
 class ActionRouter:
     """Executes deterministic tools, permission gates, and action tags for a KakuAgent."""
@@ -353,6 +366,80 @@ class ActionRouter:
         except Exception as exc:
             return f"Command failed: {exc}"
 
+    def execute_action_chain(self, steps: List[str]) -> str:
+        """
+        Executes a short sequence of safe actions strictly within the active mode's
+        capability matrix. Stops and requests confirmation on any write/delete/run step.
+        """
+        mm = self.agent.mode_manager
+        results: List[str] = []
+        last_file_hint = ""
+        for idx, raw_step in enumerate(steps, 1):
+            step = raw_step.strip()
+            low = step.lower()
+            if _CHAIN_WRITE_RE.search(low):
+                self.agent.pending_clarification = None
+                results.append(
+                    f"Step {idx} paused ('{step}'): write/delete/execute actions require explicit confirmation."
+                )
+                break
+            if "canvas" in low:
+                ok, err = mm.check_capability("files")
+                if not ok:
+                    results.append(f"Step {idx} blocked: {err}")
+                    break
+                target_label = last_file_hint or "selected file"
+                results.append(f"Step {idx}: Ready to open {target_label} in Canvas (click Canvas in Inspector → Files).")
+                continue
+            if low in ("time", "what time", "what time is it"):
+                results.append(f"Step {idx}: {self.agent.tools.get_local_time()}")
+                continue
+            if "system status" in low:
+                ok, err = mm.check_capability("apps")
+                if not ok:
+                    results.append(f"Step {idx} blocked: {err}")
+                    break
+                metrics = self.agent.tools.get_system_metrics()
+                results.append(f"Step {idx}: CPU {metrics.get('cpu_usage')}, RAM {metrics.get('ram_usage')}.")
+                continue
+            m_find = re.match(r"^find\s+(?:file\s+)?(.+)$", step, re.IGNORECASE)
+            if m_find:
+                ok, err = mm.check_capability("files")
+                if not ok:
+                    results.append(f"Step {idx} blocked: {err}")
+                    break
+                q = m_find.group(1).strip()
+                last_file_hint = q
+                hits = self.agent.tools.find_files(q)
+                results.append(
+                    f"Step {idx}: Found {len(hits)} match(es) for '{q}'."
+                    if hits
+                    else f"Step {idx}: No matches found for '{q}'."
+                )
+                continue
+            m_open = re.match(r"^(?:open|launch)\s+(?:file\s+)?(.+)$", step, re.IGNORECASE)
+            if m_open:
+                target = m_open.group(1).strip()
+                if "file " in low:
+                    ok, err = mm.check_capability("files")
+                    if not ok:
+                        results.append(f"Step {idx} blocked: {err}")
+                        break
+                    last_file_hint = target
+                    results.append(f"Step {idx}: Opened file lookup for '{target}'.")
+                else:
+                    ok, err = mm.check_capability("apps")
+                    if not ok:
+                        results.append(f"Step {idx} blocked: {err}")
+                        break
+                    msg = self.open_with_clarification(target)
+                    results.append(f"Step {idx}: {msg}")
+                    if self.agent.pending_clarification is not None:
+                        break
+                continue
+            results.append(f"Step {idx}: Skipped unsupported chain action '{step}'.")
+        return "\n".join(results)
+
     def execute_action_tag(self, verb: str, raw_arg: str) -> str:
         v = verb.lower().strip()
         parts = [p.strip() for p in (raw_arg or "").split("|")]
@@ -636,6 +723,11 @@ class ActionRouter:
             store = getattr(self.agent, "goals", None) or GoalsStore(self.agent.memory)
             self.agent.goals = store
             return store.build_briefing() or "No overdue, upcoming, or stale goals right now."
+
+        # Sequential action chains within active mode permissions (never bypasses write/delete gates)
+        chain_steps = split_action_chain(cleaned_text)
+        if chain_steps and not (mm.current.allow_autopilot and is_multistep_builder_request(cleaned_text)):
+            return self.execute_action_chain(chain_steps)
 
         # Mode 4 (Builder): Propose editable, resumable plan -> confirm -> execute before editing files
         if mm.current.allow_autopilot and is_multistep_builder_request(cleaned_text):
