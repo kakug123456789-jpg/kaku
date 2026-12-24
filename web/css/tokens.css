@@ -133,3 +133,41 @@ body[data-mode="1"] { --mode-glow: rgba(56, 189, 248, 0.08); --mode-accent: #38b
 body[data-mode="2"] { --mode-glow: rgba(14, 165, 233, 0.11); --mode-accent: #38bdf8; }
 body[data-mode="3"] { --mode-glow: rgba(34, 197, 94, 0.10); --mode-accent: #34d399; }
 body[data-mode="4"] { --mode-glow: rgba(245, 158, 11, 0.10); --mode-accent: #fbbf24; }
+
+/* Respect OS-level reduced motion preference: instant state/aura changes, zero pulsing */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur-mid: 0ms;
+    --dur-slow: 0ms;
+  }
+
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .stream-caret {
+    animation: none !important;
+    opacity: 0.85 !important;
+  }
+
+  .dot.warn {
+    animation: none !important;
+    opacity: 1 !important;
+  }
+
+  .starter-card:hover,
+  .scroll-bottom-btn:hover,
+  .btn-ghost:active,
+  .btn-icon:active,
+  .btn-stop:active,
+  .btn-send:active,
+  .btn-primary-sm:active,
+  .mode-btn:active,
+  .mp-card:active {
+    transform: none !important;
+  }
+}
