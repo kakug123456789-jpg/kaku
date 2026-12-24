@@ -1522,6 +1522,46 @@ textarea:disabled {
   cursor: not-allowed;
 }
 
+/* Usage-Pattern Default Nudge Banner (reuses fadeUp entrance from messages/chips) */
+.mp-nudge {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-accent);
+  background: var(--accent-soft);
+  animation: fadeUp var(--dur-mid) var(--ease);
+}
+
+.mp-nudge-text {
+  font-size: var(--fs-xs);
+  line-height: var(--lh-normal);
+  color: var(--text-primary);
+}
+
+.mp-nudge-text code {
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  padding: 1px var(--sp-1);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--border-subtle);
+}
+
+.mp-nudge-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.mp-nudge-actions .btn-primary-sm,
+.mp-nudge-actions .btn-ghost {
+  height: 26px;
+  padding: 0 var(--sp-3);
+  font-size: var(--fs-xs);
+}
+
 /* Deliberate Empty States (Canvas, Files, Threads, Memory) */
 .empty-panel {
   display: flex;

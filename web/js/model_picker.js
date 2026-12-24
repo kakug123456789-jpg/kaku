@@ -117,11 +117,11 @@ export function createModelPickerController({
 
     const suggestion = (state.usageSuggestions || []).find((s) => s.mode_id === targetMode.id);
     const nudgeHtml = suggestion
-      ? `<div class="insp-card" style="margin:8px 10px 0;padding:8px 10px;border-color:rgba(56,189,248,0.35);">
-          <div class="ctx-note" style="color:var(--text-primary);">Switched Mode ${suggestion.mode_id} to <code class="mono">${escapeHtml(suggestion.suggested_model)}</code> ${suggestion.count}× — set as default?</div>
-          <div class="code-header-actions" style="margin-top:6px;">
-            <button type="button" class="btn-primary-sm" id="mp-nudge-apply" style="height:24px;padding:0 10px;">Set Default</button>
-            <button type="button" class="btn-ghost" id="mp-nudge-dismiss" style="height:24px;padding:0 10px;">Dismiss</button>
+      ? `<div class="mp-nudge" role="status">
+          <div class="mp-nudge-text">Switched Mode ${suggestion.mode_id} to <code>${escapeHtml(suggestion.suggested_model)}</code> ${suggestion.count}× — set as default?</div>
+          <div class="mp-nudge-actions">
+            <button type="button" class="btn-primary-sm" id="mp-nudge-apply">Set Default</button>
+            <button type="button" class="btn-ghost" id="mp-nudge-dismiss">Dismiss</button>
           </div>
         </div>`
       : "";
