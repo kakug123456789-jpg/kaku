@@ -49,6 +49,9 @@ class OllamaClient:
         self._cb_open_until: float = 0.0
         self._cb_threshold: int = 3
         self._cb_cooldown_s: float = 15.0
+        # Active RAM guard: downshifts heavy models (>4GB) when free RAM is critically low
+        self._min_free_ram_gb: float = float(__import__("os").environ.get("KAKU_MIN_FREE_RAM_GB", "1.4"))
+        self.last_ram_downgrade_note: str = ""
         # Loop-aware keep-alive HTTP connection pool (eliminates per-call TCP setup)
         self._client: Optional[httpx.AsyncClient] = None
         self._client_loop: Optional[asyncio.AbstractEventLoop] = None
@@ -294,6 +297,32 @@ class OllamaClient:
             content = (content[:start] + content[end + 8:]).strip()
         return content.strip(), thinking
 
+    @staticmethod
+    def _available_ram_gb() -> float:
+        try:
+            import psutil
+            return round(psutil.virtual_memory().available / (1024 ** 3), 2)
+        except Exception:
+            return 99.0
+
+    def _apply_ram_guard(self, target_model: str, available: Sequence[str] = ()) -> str:
+        """Auto-downgrades heavy (>4 GB) models to llama3.2:3b under critical host RAM pressure."""
+        self.last_ram_downgrade_note = ""
+        heavy_tags = ("gemma4", "qwen3.5", "deepseek-r1", "qwen2.5-coder")
+        if not any(tag in (target_model or "").lower() for tag in heavy_tags):
+            return target_model
+        free_gb = self._available_ram_gb()
+        if free_gb < self._min_free_ram_gb:
+            fallback = "llama3.2:3b"
+            if not available or fallback in available:
+                self.last_ram_downgrade_note = (
+                    f"RAM pressure ({free_gb:.2f} GB free < {self._min_free_ram_gb:.1f} GB); "
+                    f"auto-downgraded '{target_model}' -> '{fallback}'."
+                )
+                logger.warning("⚠️ %s", self.last_ram_downgrade_note)
+                return fallback
+        return target_model
+
     async def _post_chat_full(
         self,
         target_model: str,
@@ -387,8 +416,9 @@ class OllamaClient:
         think: Optional[bool] = False,
         timeout_s: float = _LLM_REQUEST_TIMEOUT,
     ) -> str:
-        """Resolves best model and falls back cleanly if the primary engine fails."""
+        """Resolves best model and falls back cleanly if the primary engine fails or host RAM is critical."""
         target_model = await self.resolve_model(preferred=preferred_model, fallbacks=fallbacks)
+        target_model = self._apply_ram_guard(target_model, self._tags_cache)
         content, _thinking = await self._post_chat_full(
             target_model,
             list(messages),
@@ -467,9 +497,14 @@ class OllamaClient:
         fallbacks: Sequence[str] = (),
         think: Optional[bool] = False,
     ) -> AsyncGenerator[str, None]:
-        """Streams content tokens from the resolved local model for low-latency voice pipelining."""
+        """Streams content tokens from the resolved local model with circuit-breaker & RAM-pressure protection."""
+        if self.circuit_state() == "open":
+            yield "My neural core is briefly cooling down after repeated errors. Please try again in a few seconds."
+            return
+
         url = f"{self.base_url}/api/chat"
         target_model = await self.resolve_model(preferred=preferred_model, fallbacks=fallbacks)
+        target_model = self._apply_ram_guard(target_model, self._tags_cache)
         if self._loaded_heavy_model and self._loaded_heavy_model != target_model:
             await self.unload_model(self._loaded_heavy_model)
 
@@ -503,6 +538,7 @@ class OllamaClient:
                             if content:
                                 yielded_any = True
                                 yield content
+                self._record_success()
                 return
             except httpx.HTTPStatusError as e:
                 status_code = e.response.status_code if e.response is not None else 0
@@ -515,6 +551,10 @@ class OllamaClient:
                         await self.unload_model(self.embed_model)
                     await asyncio.sleep(0.8)
                     continue
+                self._record_failure()
+                raise
+            except (httpx.HTTPError, json.JSONDecodeError):
+                self._record_failure()
                 raise
 
     async def embed_text(self, text: str) -> Optional[List[float]]:
