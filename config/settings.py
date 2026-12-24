@@ -70,6 +70,7 @@ class LLMSettings(BaseModel):
     embed_model: str = "nomic-embed-text:v1.5"
     temperature: float = Field(default=0.52, ge=0.0, le=2.0)
     max_tokens: int = Field(default=340, ge=32, le=8192)
+    idle_unload_minutes: int = Field(default=15, ge=1, le=240)
     system_prompt: str = _DEFAULT_SYSTEM_PROMPT
 
 

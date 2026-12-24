@@ -27,18 +27,33 @@ _MODEL_PREFERENCE_ORDER = [
 ]
 
 
+_HEAVY_IDLE_TAGS = ("gemma4", "deepseek-r1", "qwen3.5")
+
+
 class OllamaClient:
     def __init__(
         self,
         base_url: str = "http://127.0.0.1:11434",
         model: str = "llama3.2:3b",
         embed_model: str = "nomic-embed-text:v1.5",
+        idle_unload_minutes: Optional[int] = None,
     ):
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.embed_model = embed_model
         self.active_model: Optional[str] = None
         self._loaded_heavy_model: Optional[str] = None
+        self.last_model_used_at: float = 0.0
+        env_idle = __import__("os").environ.get("KAKU_IDLE_UNLOAD_MINUTES", "")
+        if idle_unload_minutes is not None:
+            self.idle_unload_minutes = max(1, int(idle_unload_minutes))
+        elif env_idle.isdigit():
+            self.idle_unload_minutes = max(1, int(env_idle))
+        else:
+            self.idle_unload_minutes = 15
+        self.last_idle_unload_model: str = ""
+        self.last_idle_unload_at: float = 0.0
+        self.idle_unload_count: int = 0
         self._tags_cache: List[str] = []
         self._tags_cache_ts: float = 0.0
         self._transition_lock = asyncio.Lock()
@@ -92,6 +107,43 @@ class OllamaClient:
         if self._cb_failures >= self._cb_threshold:
             self._cb_open_until = time.time() + self._cb_cooldown_s
             logger.warning("LLM circuit breaker opened for %.0fs after %d failures.", self._cb_cooldown_s, self._cb_failures)
+
+    @staticmethod
+    def _is_heavy_idle_candidate(model_name: Optional[str]) -> bool:
+        low = (model_name or "").lower()
+        return any(tag in low for tag in _HEAVY_IDLE_TAGS)
+
+    async def unload_if_idle(self, now: Optional[float] = None) -> Optional[str]:
+        """Proactively unloads heavy models (gemma4, deepseek-r1, qwen3.5) after idle timeout."""
+        cur = self._loaded_heavy_model
+        if not cur or not self._is_heavy_idle_candidate(cur):
+            return None
+        if self.last_model_used_at <= 0:
+            return None
+        ref_now = time.time() if now is None else float(now)
+        idle_s = ref_now - self.last_model_used_at
+        if idle_s < self.idle_unload_minutes * 60:
+            return None
+        await self.unload_model(cur)
+        self.last_idle_unload_model = cur
+        self.last_idle_unload_at = ref_now
+        self.idle_unload_count += 1
+        logger.info("🧹 Idle-unloaded heavy model '%s' after %.1f min idle.", cur, idle_s / 60.0)
+        return cur
+
+    def get_idle_status(self) -> Dict[str, object]:
+        now = time.time()
+        idle_s = round(max(0.0, now - self.last_model_used_at), 1) if self.last_model_used_at > 0 else None
+        return {
+            "loaded_model": self._loaded_heavy_model or "",
+            "is_heavy": self._is_heavy_idle_candidate(self._loaded_heavy_model),
+            "idle_unload_minutes": self.idle_unload_minutes,
+            "last_used_at": self.last_model_used_at or None,
+            "idle_seconds": idle_s,
+            "last_unloaded_model": self.last_idle_unload_model,
+            "last_unloaded_at": self.last_idle_unload_at or None,
+            "unload_count": self.idle_unload_count,
+        }
 
     def reset_circuit(self) -> None:
         self._cb_failures = 0
@@ -209,6 +261,7 @@ class OllamaClient:
             r.raise_for_status()
             self._loaded_heavy_model = target_model
             self.active_model = target_model
+            self.last_model_used_at = time.time()
             self.transition_state = "ready"
             logger.info("🔥 Ollama model '%s' warmed up in GPU memory.", target_model)
             return True
@@ -363,6 +416,7 @@ class OllamaClient:
                 data = response.json()
                 self._loaded_heavy_model = target_model
                 self.active_model = target_model
+                self.last_model_used_at = time.time()
                 self._record_success()
                 msg = data.get("message", {}) or {}
                 content, thinking = self._extract_think_and_content(
@@ -530,6 +584,7 @@ class OllamaClient:
                     response.raise_for_status()
                     self._loaded_heavy_model = target_model
                     self.active_model = target_model
+                    self.last_model_used_at = time.time()
                     async for line in response.aiter_lines():
                         if line:
                             chunk = json.loads(line)

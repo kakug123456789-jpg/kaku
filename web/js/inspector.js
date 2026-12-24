@@ -149,6 +149,11 @@ export function createInspectorController({
       const scText = sc.last_ttl_s != null
         ? `${sc.last_ttl_s}s (${sc.last_tier || "default"}) · ${sc.hits ?? 0}h/${sc.misses ?? 0}m`
         : "idle";
+      const iu = o.brain?.idle_unload || {};
+      const iuIdle = iu.idle_seconds != null ? `${Math.round(iu.idle_seconds / 60)}m idle` : "unused";
+      const iuText = iu.last_unloaded_model
+        ? `unloaded ${iu.last_unloaded_model} (${iu.unload_count}×) · limit ${iu.idle_unload_minutes || 15}m`
+        : `${iu.loaded_model || "none"} · ${iuIdle} / ${iu.idle_unload_minutes || 15}m`;
       const wwRes = await fetchJson("/api/vitals/wake-word").catch(() => ({ ok: false, data: {} }));
       const ww = wwRes.ok ? wwRes.data : { enabled: false, engine: "unavailable", note: "Unavailable" };
       if (isStale()) return;
@@ -160,6 +165,7 @@ export function createInspectorController({
         </div>
         <div class="insp-card">
           <div class="insp-row"><span class="insp-field-label">Brain (LLM)</span><span class="mono" style="font-size:10.5px;">${o.brain?.ok ? "OK" : "DOWN"} · ${escapeHtml(o.brain?.circuit_breaker || "closed")}</span></div>
+          <div class="insp-row"><span class="insp-field-label">Idle Unload</span><span class="mono" style="font-size:9.8px;">${escapeHtml(iuText)}</span></div>
           <div class="insp-row"><span class="insp-field-label">Adaptive Route</span><button type="button" class="btn-ghost" id="vitals-adaptive-btn" style="height:22px;padding:0 8px;font-size:10px;">${adaptiveOn ? "ON" : "OFF"}</button></div>
           <div class="ctx-note mono" style="font-size:10px;">${escapeHtml(rtLabel)}</div>
           <div class="insp-row"><span class="insp-field-label">GPU VRAM</span><span class="mono" style="font-size:10.5px;">${escapeHtml(gpuStr)}</span></div>

@@ -206,6 +206,11 @@ async def collect_vitals(
                 "circuit_breaker": cb_state,
                 "adaptive_routing_enabled": adaptive_routing_on,
                 "routing": routing_decision,
+                "idle_unload": (
+                    agent.llm.get_idle_status()
+                    if agent and hasattr(agent.llm, "get_idle_status")
+                    else {}
+                ),
             },
             "gpu": gpu,
             "ears": {

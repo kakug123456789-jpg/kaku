@@ -43,6 +43,7 @@ llm:
   embed_model: "nomic-embed-text:v1.5"
   temperature: 0.52
   max_tokens: 340
+  idle_unload_minutes: 15 # Auto-evict heavy models (gemma4/deepseek-r1/qwen3.5) after N idle min
   system_prompt: >
     You are KAKU, a refined, sovereign personal intelligence inspired by J.A.R.V.I.S.
     Respond in poised, lucid, natural English—authoritative yet warm, never robotic, and free of needless filler.

@@ -60,6 +60,7 @@ class KakuAgent:
             base_url=llm_cfg.base_url,
             model=llm_cfg.model,
             embed_model=llm_cfg.embed_model,
+            idle_unload_minutes=llm_cfg.idle_unload_minutes,
         )
         self.llm_temperature = llm_cfg.temperature
         self.llm_max_tokens = llm_cfg.max_tokens

@@ -83,6 +83,7 @@ _agent_error: Optional[str] = None
 pipeline_task: Optional[asyncio.Task] = None
 watchdog_task: Optional[asyncio.Task] = None
 reminder_task: Optional[asyncio.Task] = None
+idle_unload_task: Optional[asyncio.Task] = None
 _agent_retry_task: Optional[asyncio.Task] = None
 _model_switch_task: Optional[asyncio.Task] = None
 
@@ -230,9 +231,20 @@ async def _warmup_agent() -> None:
         logger.warning("Embedding warmup warning: %s", exc)
 
 
+async def _idle_unload_loop(interval_s: float = 60.0) -> None:
+    """Periodically evicts idle heavy Ollama models to reclaim host RAM/VRAM proactively."""
+    while True:
+        await asyncio.sleep(interval_s)
+        if agent and hasattr(agent.llm, "unload_if_idle"):
+            try:
+                await agent.llm.unload_if_idle()
+            except Exception as exc:
+                logger.debug("Idle-unload tick skipped: %s", exc)
+
+
 @asynccontextmanager
 async def _app_lifespan(_app: FastAPI):
-    global agent, _agent_error, pipeline_task, watchdog_task, reminder_task, _agent_retry_task
+    global agent, _agent_error, pipeline_task, watchdog_task, reminder_task, idle_unload_task, _agent_retry_task
     metrics.server_start_time = time.time()
     try:
         agent = await asyncio.to_thread(KakuAgent)
@@ -246,10 +258,11 @@ async def _app_lifespan(_app: FastAPI):
     pipeline_task = asyncio.create_task(audio_pipeline.run_worker())
     watchdog_task = asyncio.create_task(audio_pipeline.run_watchdog())
     reminder_task = asyncio.create_task(reminder_scheduler.run_loop())
+    idle_unload_task = asyncio.create_task(_idle_unload_loop())
     try:
         yield
     finally:
-        for t in (pipeline_task, watchdog_task, reminder_task, _agent_retry_task):
+        for t in (pipeline_task, watchdog_task, reminder_task, idle_unload_task, _agent_retry_task):
             if t:
                 t.cancel()
         if agent:
