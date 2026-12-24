@@ -8,6 +8,8 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
+import threading
 import wave
 from math import gcd
 
@@ -28,6 +30,7 @@ class PiperTTSEngine:
         self.speed = speed
         self._voice = None
         self._native_sample_rate = 22050
+        self._synth_lock = threading.Lock()
         self._load_voice()
 
     def _load_voice(self):
@@ -76,13 +79,14 @@ class PiperTTSEngine:
         if not text or not text.strip():
             return b""
 
-        # 1. Preferred ultra-fast path: In-memory PiperVoice
+        # 1. Preferred ultra-fast path: In-memory PiperVoice (serialized for ONNX safety)
         if self._voice is not None:
             try:
                 from piper.voice import SynthesisConfig
                 length_scale = 1.0 / max(0.5, min(2.0, self.speed))
                 syn_cfg = SynthesisConfig(length_scale=length_scale)
-                chunks = [chunk.audio_int16_array for chunk in self._voice.synthesize(text, syn_config=syn_cfg)]
+                with self._synth_lock:
+                    chunks = [chunk.audio_int16_array for chunk in self._voice.synthesize(text, syn_config=syn_cfg)]
                 if chunks:
                     combined = np.concatenate(chunks)
                     return self._resample_to_16khz(combined, self._native_sample_rate)
@@ -111,13 +115,15 @@ class PiperTTSEngine:
         return self._fallback_windows_speech(text)
 
     def _fallback_windows_speech(self, text: str) -> bytes:
-        """Simple memory-buffered fallback synthesis using pyttsx3 or SAPI."""
+        """Thread-safe temp-file fallback synthesis using pyttsx3/SAPI with automatic cleanup."""
+        temp_path = ""
         try:
             import pyttsx3
             engine = pyttsx3.init()
             engine.setProperty("rate", 185)
-            temp_path = os.path.join("temp", "speech_temp.wav")
             os.makedirs("temp", exist_ok=True)
+            fd, temp_path = tempfile.mkstemp(prefix="kaku_tts_", suffix=".wav", dir="temp")
+            os.close(fd)
             engine.save_to_file(text, temp_path)
             engine.runAndWait()
 
@@ -126,3 +132,9 @@ class PiperTTSEngine:
         except Exception:
             logger.info("[Mock TTS] Speech output generated for: '%s'", text)
             return b""
+        finally:
+            if temp_path and os.path.exists(temp_path):
+                try:
+                    os.remove(temp_path)
+                except OSError:
+                    pass

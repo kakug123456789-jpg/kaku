@@ -5,7 +5,9 @@ Empowers BTech CSE (AI/ML) project creation, file inspection, and safe local exe
 
 import logging
 import os
+import re
 import subprocess
+import tempfile
 from typing import Dict, List, Tuple
 
 logger = logging.getLogger("KakuStudio")
@@ -20,12 +22,20 @@ _BLOCKED_SYSTEM_PREFIXES = (
     "c:\\programdata",
 )
 
+_SENSITIVE_PATH_PARTS = ("\\.ssh\\", "\\.aws\\", "\\.gnupg\\", "\\credentials\\")
+_SENSITIVE_FILENAMES = (".env", "id_rsa", "id_ed25519", "secrets.json", "service_account.json")
+
 # Commands blocked in Auto-Pilot without explicit user override / potential data upload
-_DANGEROUS_CMD_TOKENS = (
-    "rm -rf", "rmdir /s", "del /s", "format ", "diskpart", "reg delete",
-    "shutdown", "restart-computer", "stop-computer",
-    "curl ", "wget ", "invoke-webrequest", "invoke-restmethod", "iwr ", "irm ",
-    "scp ", "sftp ", "ftp ", "ssh ", "nc ", "netcat",
+_DANGEROUS_CMD_PATTERNS = (
+    re.compile(r"\brm\s+-[a-z]*r[a-z]*f|\brm\s+-[a-z]*f[a-z]*r", re.IGNORECASE),
+    re.compile(r"\brmdir\s+/s|\brd\s+/s|\bdel\s+/s|\bformat(?:\.com)?\s+[a-z]:|\bdiskpart\b|\breg\s+(?:delete|add)\b", re.IGNORECASE),
+    re.compile(r"\b(?:shutdown|restart-computer|stop-computer)\b", re.IGNORECASE),
+    re.compile(r"\bpowershell\b.*(?:-enc\b|-encodedcommand\b)", re.IGNORECASE),
+    re.compile(r"\bshutil\.rmtree\b|\bos\.system\s*\(", re.IGNORECASE),
+    re.compile(r"\b(?:certutil|bitsadmin|schtasks|net\s+user|icacls|takeown|cipher\s+/w)\b", re.IGNORECASE),
+)
+_EXFIL_CMD_PATTERNS = (
+    re.compile(r"\b(?:curl|wget|invoke-webrequest|invoke-restmethod|iwr|irm|scp|sftp|ftp|ssh|nc|netcat)\b", re.IGNORECASE),
 )
 
 _TEMPLATES: Dict[str, Dict[str, str]] = {
@@ -166,12 +176,43 @@ class ProjectStudio:
 
     @staticmethod
     def _is_safe_path(path: str) -> bool:
-        abs_p = os.path.abspath(path).lower()
-        return not any(abs_p.startswith(prefix) for prefix in _BLOCKED_SYSTEM_PREFIXES)
+        """Resolves symlinks/junctions and blocks Windows system dirs & sensitive credential paths."""
+        real_p = os.path.normcase(os.path.realpath(path))
+        for prefix in _BLOCKED_SYSTEM_PREFIXES:
+            norm_pref = os.path.normcase(prefix)
+            if real_p == norm_pref or real_p.startswith(norm_pref + os.sep):
+                return False
+        padded = real_p + os.sep
+        if any(part in padded for part in _SENSITIVE_PATH_PARTS):
+            return False
+        base = os.path.basename(real_p)
+        if base in _SENSITIVE_FILENAMES:
+            return False
+        return True
+
+    @staticmethod
+    def _atomic_write_text(target: str, content: str) -> None:
+        """Writes via temp file + atomic os.replace so a crash can never truncate user files."""
+        parent = os.path.dirname(os.path.abspath(target)) or PROJECTS_ROOT
+        os.makedirs(parent, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(prefix=".kaku_tmp_", dir=parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+                f.write(content)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, target)
+        except Exception:
+            try:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+            except OSError:
+                pass
+            raise
 
     @classmethod
     def resolve_path(cls, raw_path: str) -> str:
-        cleaned = raw_path.strip().strip("\"'")
+        cleaned = (raw_path or "").replace("\x00", "").strip().strip("\"'")
         if os.path.isabs(cleaned):
             return os.path.abspath(cleaned)
         # Allow relative paths inside PROJECTS_ROOT or workspace
@@ -233,30 +274,37 @@ class ProjectStudio:
             return ("blocked", "Writing into Windows system directories can damage the OS and is not allowed.")
         if os.path.exists(target) and not overwrite:
             return ("exists", f"A file already exists at {target}, so modifying it could overwrite existing work. May I overwrite it?")
-        os.makedirs(os.path.dirname(target), exist_ok=True)
-        with open(target, "w", encoding="utf-8") as f:
-            f.write(content)
-        return ("written", f"Saved file at {target}.")
+        try:
+            cls._atomic_write_text(target, content)
+            return ("written", f"Saved file at {target}.")
+        except Exception as exc:
+            logger.error("Atomic write failed for %s: %s", target, exc)
+            return ("blocked", f"Could not save file safely at {target}: {exc}")
 
     @classmethod
     def edit_project_file(cls, raw_path: str, old_text: str, new_text: str) -> Tuple[str, str]:
         """
-        Applies a targeted text replacement to an existing project/workspace file.
+        Applies a targeted atomic replacement to an existing project/workspace file.
         Returns (status, message): status is 'edited', 'not_found', 'no_match', or 'blocked'.
         """
+        if not old_text:
+            return ("no_match", "Target snippet to replace cannot be empty.")
         target = cls.resolve_path(raw_path)
         if not cls._is_safe_path(target):
-            return ("blocked", "Modifying files inside Windows system directories is not allowed for safety.")
+            return ("blocked", "Modifying files inside Windows system or credential paths is not allowed for safety.")
         if not os.path.isfile(target):
             return ("not_found", f"File not found: {target}")
-        with open(target, "r", encoding="utf-8", errors="replace") as f:
-            original = f.read()
-        if old_text not in original:
-            return ("no_match", f"Could not find the target snippet inside {os.path.basename(target)}.")
-        updated = original.replace(old_text, new_text, 1)
-        with open(target, "w", encoding="utf-8") as f:
-            f.write(updated)
-        return ("edited", f"Updated {target} successfully.")
+        try:
+            with open(target, "r", encoding="utf-8", errors="replace") as f:
+                original = f.read()
+            if old_text not in original:
+                return ("no_match", f"Could not find the target snippet inside {os.path.basename(target)}.")
+            updated = original.replace(old_text, new_text, 1)
+            cls._atomic_write_text(target, updated)
+            return ("edited", f"Updated {target} successfully.")
+        except Exception as exc:
+            logger.error("Atomic edit failed for %s: %s", target, exc)
+            return ("blocked", f"Could not edit file safely at {target}: {exc}")
 
     @classmethod
     def scaffold_aiml_project(cls, name: str, template: str = "ml_pipeline") -> str:
@@ -278,6 +326,8 @@ class ProjectStudio:
                 tpl_key = "python"
 
         proj_dir = os.path.join(PROJECTS_ROOT, safe_name)
+        if not cls._is_safe_path(proj_dir):
+            return "Blocked unsafe project directory path."
         os.makedirs(proj_dir, exist_ok=True)
         files = _TEMPLATES[tpl_key]
         created: List[str] = []
@@ -298,24 +348,27 @@ class ProjectStudio:
           - ('needs_permission', reason): package install or state-changing command
           - ('safe', ''): local read/test/run script
         """
-        low = cmd.lower().strip()
-        exfil_tokens = ("curl ", "wget ", "invoke-webrequest", "invoke-restmethod", "iwr ", "irm ", "scp ", "sftp ", "ftp ", "ssh ", "nc ", "netcat")
-        for bad in exfil_tokens:
-            if bad in low:
+        low = (cmd or "").lower().strip()
+        if not low:
+            return ("blocked", "Empty command rejected.")
+        for pat in _EXFIL_CMD_PATTERNS:
+            m = pat.search(low)
+            if m:
                 return (
                     "blocked",
-                    f"I paused this command because '{bad.strip()}' can transmit local data externally or open unapproved network connections.",
+                    f"I paused this command because '{m.group(0)}' can transmit local data externally or open unapproved network connections.",
                 )
-        for bad in _DANGEROUS_CMD_TOKENS:
-            if bad in low:
+        for pat in _DANGEROUS_CMD_PATTERNS:
+            m = pat.search(low)
+            if m:
                 return (
                     "blocked",
-                    f"I cannot automatically run '{cmd}' because '{bad.strip()}' can cause irreversible file deletion, disk damage, or system disruption.",
+                    f"I cannot automatically run '{cmd}' because '{m.group(0)}' can cause irreversible file deletion, disk damage, or system disruption.",
                 )
-        if any(k in low for k in ("remove-item", "del ", "erase ", "rmdir ", "rd ", "ren ", "move-item")):
+        if any(k in low for k in ("remove-item", "del ", "erase ", "rmdir ", "rd ", "ren ", "move-item", "taskkill /f")):
             return (
                 "needs_permission",
-                f"I paused before running '{cmd}' because it deletes or moves files on your disk. Please grant permission if you want me to proceed.",
+                f"I paused before running '{cmd}' because it deletes, moves, or forcefully terminates resources on your workstation. Please grant permission if you want me to proceed.",
             )
         if any(k in low for k in ("pip install", "npm install", "winget ", "choco ")):
             return (
@@ -331,6 +384,8 @@ class ProjectStudio:
         if safety != "safe":
             return reason
         work_dir = cls.resolve_path(cwd) if cwd.strip() else PROJECTS_ROOT
+        if not cls._is_safe_path(work_dir):
+            return "Running commands inside Windows system or credential paths is blocked for safety."
         os.makedirs(work_dir, exist_ok=True)
         try:
             proc = subprocess.run(

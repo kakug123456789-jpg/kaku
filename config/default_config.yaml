@@ -3,9 +3,9 @@
 # ==============================================================================
 
 system:
-  name: "Kaku"
-  persona: "Concise, witty, obedient Jarvis-style assistant"
-  debug: true
+  name: "KAKU"
+  persona: "Measured, articulate, sovereign J.A.R.V.I.S.-caliber executive intelligence"
+  debug: false
 
 network:
   host: "127.0.0.1"
@@ -27,24 +27,26 @@ wake_word:
 
 stt:
   engine: "faster-whisper"
-  model_size: "base.en"   # Fast English-only model (CUDA float16 ~75ms)
-  device: "auto"          # 'auto' uses RTX CUDA (float16) with automatic CPU (int8) fallback
-  compute_type: "float16" # 'float16' for GPU, falls back to 'int8' on CPU
-  beam_size: 1
+  model_size: "small.en"  # High-accuracy English model (CUDA int8_float16 ~210-260ms)
+  device: "auto"          # 'auto' selects RTX CUDA with automatic CPU (int8) fallback
+  compute_type: "int8_float16" # Fast & VRAM-efficient on RTX CUDA; falls back to 'int8' on CPU
+  beam_size: 2
   vad_filter: true
   vad_parameters:
-    min_silence_duration_ms: 180
-    speech_pad_ms: 50
+    min_silence_duration_ms: 220
+    speech_pad_ms: 120
 
 llm:
   provider: "ollama"
   base_url: "http://127.0.0.1:11434"
-  model: "llama3.2:3b"    # Ultra-fast 2.0GB English chat (~270ms first token, keeps 6GB VRAM free)
-  temperature: 0.55
-  max_tokens: 320
+  model: "llama3.2:3b"    # Default ultra-fast conversational core; Modes 3-4 dynamically route to specialist models
+  embed_model: "nomic-embed-text:v1.5"
+  temperature: 0.52
+  max_tokens: 340
   system_prompt: >
-    You are KAKU, an intelligent, witty, loyal English AI assistant inspired by J.A.R.V.I.S.
-    Be helpful, direct, and natural in conversation—no filler, no robotic repetition, and always focus on the user's latest request.
+    You are KAKU, a refined, sovereign personal intelligence inspired by J.A.R.V.I.S.
+    Respond in poised, lucid, natural English—authoritative yet warm, never robotic, and free of needless filler.
+    Address the user's latest request with precision without echoing earlier turns.
 
 tts:
   engine: "piper"

@@ -59,9 +59,9 @@ def setup_whisper():
     logger.info("=== 2. Pre-caching Faster-Whisper Model ===")
     try:
         from faster_whisper import WhisperModel
-        logger.info("Initializing Faster-Whisper (base.en)...")
-        WhisperModel("base.en", device="cpu", compute_type="int8", download_root=os.path.join(MODELS_DIR, "whisper"))
-        logger.info("Faster-Whisper base.en cached successfully.")
+        logger.info("Initializing Faster-Whisper (small.en)...")
+        WhisperModel("small.en", device="cpu", compute_type="int8", download_root=os.path.join(MODELS_DIR, "whisper"))
+        logger.info("Faster-Whisper small.en cached successfully.")
     except ImportError:
         logger.warning("'faster-whisper' package not yet installed. Run: pip install faster-whisper")
     except Exception as e:

@@ -6,10 +6,13 @@ Stores conversational context, user preferences, and assistant memories.
 import sqlite3
 import os
 import json
+import threading
 import uuid
 import logging
 from contextlib import contextmanager
 from typing import List, Dict, Optional
+
+import numpy as np
 
 logger = logging.getLogger("KakuMemory")
 
@@ -17,14 +20,20 @@ logger = logging.getLogger("KakuMemory")
 class MemoryManager:
     def __init__(self, db_path: str = "data/kaku_memory.sqlite"):
         self.db_path = db_path
-        os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
+        parent = os.path.dirname(self.db_path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
         self._init_db()
         self.current_session_id = self._start_new_session()
+        # In-memory vectorized embedding matrix cache guarded by RLock for thread safety
+        self._lock = threading.RLock()
+        self._vec_cache: Optional[tuple] = None
 
     @contextmanager
     def _connect(self):
-        """Yields a SQLite connection and ensures it is committed and closed."""
-        conn = sqlite3.connect(self.db_path)
+        """Yields a WAL-configured SQLite connection with busy timeout and clean commit/close."""
+        conn = sqlite3.connect(self.db_path, timeout=5.0)
+        conn.execute("PRAGMA busy_timeout=5000")
         try:
             yield conn
             conn.commit()
@@ -32,9 +41,11 @@ class MemoryManager:
             conn.close()
 
     def _init_db(self):
-        """Initialize all database tables (original + new Day 6 tables)."""
+        """Initialize all database tables, WAL journaling, and query indexes."""
         with self._connect() as conn:
             cursor = conn.cursor()
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA synchronous=NORMAL")
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS conversation_history (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -60,6 +71,16 @@ class MemoryManager:
                     summary TEXT
                 )
             """)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS semantic_memory (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    source_type TEXT NOT NULL,
+                    source_ref TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    embedding BLOB NOT NULL,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
             # Day 6: Add session_id column to conversation_history if missing
             cursor.execute("PRAGMA table_info(conversation_history)")
             columns = [row[1] for row in cursor.fetchall()]
@@ -68,6 +89,20 @@ class MemoryManager:
                     "ALTER TABLE conversation_history ADD COLUMN session_id TEXT"
                 )
                 logger.info("🧠 Migrated conversation_history: added session_id column.")
+            cursor.execute("PRAGMA table_info(sessions)")
+            s_cols = [row[1] for row in cursor.fetchall()]
+            if "title" not in s_cols:
+                cursor.execute("ALTER TABLE sessions ADD COLUMN title TEXT")
+                logger.info("🧠 Migrated sessions: added title column.")
+            if "pinned" not in s_cols:
+                cursor.execute("ALTER TABLE sessions ADD COLUMN pinned INTEGER DEFAULT 0")
+                logger.info("🧠 Migrated sessions: added pinned column.")
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_conv_session_id ON conversation_history(session_id)"
+            )
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_semantic_ref ON semantic_memory(source_type, source_ref)"
+            )
             conn.commit()
             logger.info("🧠 Memory database initialized at %s", self.db_path)
 
@@ -150,6 +185,118 @@ class MemoryManager:
         """Return all messages from the current active session."""
         return self.get_recent_history(limit=9999, session_id=self.current_session_id)
 
+    def list_sessions(self, limit: int = 30) -> List[Dict[str, object]]:
+        """Lists recent non-empty conversation threads with pinned threads first."""
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT s.session_id,
+                       s.title,
+                       s.start_time,
+                       s.end_time,
+                       s.turn_count,
+                       COALESCE(s.pinned, 0),
+                       (SELECT content FROM conversation_history ch
+                        WHERE ch.session_id = s.session_id AND ch.role = 'user'
+                        ORDER BY ch.id ASC LIMIT 1) AS first_user
+                FROM sessions s
+                WHERE s.turn_count > 0 OR s.session_id = ?
+                ORDER BY COALESCE(s.pinned, 0) DESC, s.start_time DESC
+                LIMIT ?
+                """,
+                (self.current_session_id, limit),
+            )
+            rows = cursor.fetchall()
+
+        results: List[Dict[str, object]] = []
+        for sid, title, start_t, end_t, turn_count, pinned, first_user in rows:
+            auto = (first_user or "New conversation").strip().replace("\n", " ")
+            if len(auto) > 52:
+                auto = auto[:49].rstrip() + "..."
+            results.append({
+                "session_id": sid,
+                "title": (title or "").strip() or auto,
+                "start_time": start_t,
+                "end_time": end_t,
+                "turn_count": int(turn_count or 0),
+                "pinned": bool(pinned),
+                "is_active": sid == self.current_session_id,
+            })
+        return results
+
+    def toggle_pin_session(self, session_id: str) -> Optional[bool]:
+        """Toggles the pinned status of a conversation thread."""
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT COALESCE(pinned, 0) FROM sessions WHERE session_id = ?", (session_id,))
+            row = cursor.fetchone()
+            if not row:
+                return None
+            new_val = 0 if int(row[0] or 0) else 1
+            cursor.execute("UPDATE sessions SET pinned = ? WHERE session_id = ?", (new_val, session_id))
+            return bool(new_val)
+
+    def get_session_messages(self, session_id: str) -> List[Dict[str, str]]:
+        """Returns all messages belonging to a specific session in chronological order."""
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT role, content, timestamp FROM conversation_history "
+                "WHERE session_id = ? ORDER BY id ASC",
+                (session_id,),
+            )
+            rows = cursor.fetchall()
+        return [{"role": r[0], "content": r[1], "timestamp": r[2]} for r in rows]
+
+    def switch_session(self, session_id: str) -> bool:
+        """Switches the active conversation thread if the session exists."""
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT 1 FROM sessions WHERE session_id = ?", (session_id,))
+            if not cursor.fetchone():
+                return False
+        self.current_session_id = session_id
+        return True
+
+    def rename_session(self, session_id: str, title: str) -> bool:
+        """Updates the display title of a conversation thread."""
+        clean = (title or "").strip()[:100]
+        if not clean:
+            return False
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "UPDATE sessions SET title = ? WHERE session_id = ?",
+                (clean, session_id),
+            )
+            return cursor.rowcount > 0
+
+    def delete_session(self, session_id: str) -> bool:
+        """Deletes a thread and all of its stored messages."""
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM conversation_history WHERE session_id = ?", (session_id,))
+            cursor.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
+            deleted = cursor.rowcount > 0
+        if session_id == self.current_session_id:
+            self.current_session_id = self._start_new_session()
+        return deleted
+
+    def export_session_markdown(self, session_id: Optional[str] = None) -> str:
+        """Formats a conversation thread as clean downloadable Markdown."""
+        sid = session_id or self.current_session_id
+        msgs = self.get_session_messages(sid)
+        lines = [f"# KAKU Conversation ({sid[:8]})", ""]
+        for m in msgs:
+            heading = "## You" if m["role"] == "user" else "## KAKU"
+            ts = f" _{m['timestamp']}_" if m.get("timestamp") else ""
+            lines.append(f"{heading}{ts}")
+            lines.append("")
+            lines.append(m["content"])
+            lines.append("")
+        return "\n".join(lines).strip() + "\n"
+
     # ── Preference Persistence ────────────────────────────────────────────
 
     def set_preference(self, key: str, value: str):
@@ -174,6 +321,23 @@ class MemoryManager:
             )
             row = cursor.fetchone()
             return row[0] if row else None
+
+    def delete_preference(self, key: str) -> bool:
+        """Removes a stored preference/fact by key."""
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM user_preferences WHERE key = ?", (key,))
+            return cursor.rowcount > 0
+
+    def list_user_facts(self) -> List[Dict[str, str]]:
+        """Lists user-facing saved memories/preferences, excluding internal runtime keys."""
+        internal = {"active_mode", "mode_model_overrides"}
+        prefs = self.get_all_preferences()
+        return [
+            {"key": k, "value": v}
+            for k, v in sorted(prefs.items())
+            if k not in internal
+        ]
 
     def set_user_name(self, name: str):
         """Store the user's preferred name."""
@@ -261,7 +425,7 @@ class MemoryManager:
         # Exclude user_name and internal UI/state keys so they don't confuse conversation topics
         other_prefs = {
             k: v for k, v in prefs.items()
-            if k not in ("user_name", "active_mode")
+            if k not in ("user_name", "active_mode", "mode_model_overrides")
         }
         if other_prefs:
             pref_str = ", ".join(f"{k}: {v}" for k, v in other_prefs.items())
@@ -291,15 +455,108 @@ class MemoryManager:
 
         return messages
 
+    # ── Semantic Vector Memory (nomic-embed-text:v1.5) ───────────────────
+
+    def store_embedding(
+        self,
+        source_type: str,
+        source_ref: str,
+        content: str,
+        vector: List[float],
+    ) -> None:
+        """Stores a normalized float32 embedding vector alongside content in SQLite."""
+        clean = (content or "").strip()
+        if not clean or not vector:
+            return
+        arr = np.asarray(vector, dtype=np.float32)
+        norm = float(np.linalg.norm(arr))
+        if norm > 0:
+            arr = arr / norm
+        blob = arr.tobytes()
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "DELETE FROM semantic_memory WHERE source_type = ? AND source_ref = ?",
+                (source_type, source_ref),
+            )
+            cursor.execute(
+                "INSERT INTO semantic_memory (source_type, source_ref, content, embedding) VALUES (?, ?, ?, ?)",
+                (source_type, source_ref, clean[:2000], blob),
+            )
+            # Keep semantic table bounded for fast in-memory cosine scans
+            cursor.execute(
+                "DELETE FROM semantic_memory WHERE id NOT IN "
+                "(SELECT id FROM semantic_memory ORDER BY id DESC LIMIT 600)"
+            )
+        with self._lock:
+            self._vec_cache = None
+
+    def _load_vec_matrix(self, expected_dim: int) -> tuple:
+        """Builds and caches a contiguous float32 matrix for BLAS cosine similarity."""
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT source_type, source_ref, content, embedding FROM semantic_memory ORDER BY id DESC LIMIT 600"
+            )
+            rows = cursor.fetchall()
+
+        meta: List[tuple] = []
+        vecs: List[np.ndarray] = []
+        for s_type, s_ref, text, blob in rows:
+            vec = np.frombuffer(blob, dtype=np.float32)
+            if vec.shape[0] != expected_dim:
+                continue
+            meta.append((s_type, s_ref, text))
+            vecs.append(vec)
+        mat = np.vstack(vecs).astype(np.float32, copy=False) if vecs else np.empty((0, expected_dim), dtype=np.float32)
+        with self._lock:
+            self._vec_cache = (expected_dim, meta, mat)
+            return self._vec_cache
+
+    def search_semantic(
+        self,
+        query_vector: List[float],
+        top_k: int = 4,
+        min_score: float = 0.42,
+    ) -> List[Dict[str, object]]:
+        """Vectorized BLAS cosine similarity search over cached normalized embeddings."""
+        if not query_vector:
+            return []
+        q = np.asarray(query_vector, dtype=np.float32)
+        q_norm = float(np.linalg.norm(q))
+        if q_norm == 0:
+            return []
+        q = q / q_norm
+
+        with self._lock:
+            cache = self._vec_cache
+        if cache is None or cache[0] != q.shape[0]:
+            cache = self._load_vec_matrix(q.shape[0])
+        _, meta, mat = cache
+        if mat.shape[0] == 0:
+            return []
+
+        sims = mat @ q
+        hits = np.flatnonzero(sims >= min_score)
+        if hits.size == 0:
+            return []
+        order = hits[np.argsort(sims[hits])[::-1][:top_k]]
+        return [
+            {
+                "score": round(float(sims[idx]), 3),
+                "source_type": meta[idx][0],
+                "source_ref": meta[idx][1],
+                "content": meta[idx][2],
+            }
+            for idx in order
+        ]
+
     # ── Statistics ─────────────────────────────────────────────────────────
 
     def get_stats(self) -> Dict[str, object]:
         """
         Return memory statistics:
-        - total_messages: count of all stored messages
-        - total_sessions: count of all sessions
-        - total_preferences: count of stored preferences
-        - db_size_bytes: size of the SQLite database file on disk
+        - total_messages, total_sessions, total_preferences, semantic_vectors, db_size_bytes
         """
         with self._connect() as conn:
             cursor = conn.cursor()
@@ -312,13 +569,72 @@ class MemoryManager:
             cursor.execute("SELECT COUNT(*) FROM user_preferences")
             total_preferences = cursor.fetchone()[0]
 
+            cursor.execute("SELECT COUNT(*) FROM semantic_memory")
+            semantic_vectors = cursor.fetchone()[0]
+
         db_size = os.path.getsize(self.db_path) if os.path.exists(self.db_path) else 0
 
         stats = {
             "total_messages": total_messages,
             "total_sessions": total_sessions,
             "total_preferences": total_preferences,
+            "semantic_vectors": semantic_vectors,
             "db_size_bytes": db_size,
         }
         logger.debug("📊 Memory stats: %s", stats)
         return stats
+
+    def health_check(self) -> Dict[str, object]:
+        """Runs a fast non-blocking SQLite WAL integrity probe."""
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            integrity = cursor.execute("PRAGMA quick_check(1)").fetchone()[0]
+            journal = cursor.execute("PRAGMA journal_mode").fetchone()[0]
+            vec_count = cursor.execute("SELECT COUNT(*) FROM semantic_memory").fetchone()[0]
+            msg_count = cursor.execute("SELECT COUNT(*) FROM conversation_history").fetchone()[0]
+        db_size = os.path.getsize(self.db_path) if os.path.exists(self.db_path) else 0
+        return {
+            "ok": str(integrity).lower() == "ok",
+            "integrity": str(integrity),
+            "journal_mode": str(journal).lower(),
+            "semantic_vectors": int(vec_count),
+            "total_messages": int(msg_count),
+            "db_size_kb": round(db_size / 1024.0, 1),
+        }
+
+    def optimize_and_check(self) -> bool:
+        """Checkpoints WAL passively and runs SQLite query-planner optimization."""
+        with self._connect() as conn:
+            conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
+            conn.execute("PRAGMA optimize")
+            row = conn.execute("PRAGMA quick_check(1)").fetchone()
+        return bool(row and str(row[0]).lower() == "ok")
+
+    def backup_database(self, backup_dir: str, max_backups: int = 3) -> Optional[str]:
+        """Creates a safe atomic online SQLite backup while live in WAL mode."""
+        if not os.path.isfile(self.db_path):
+            return None
+        import time as _time
+        os.makedirs(backup_dir, exist_ok=True)
+        stamp = _time.strftime("%Y%m%d_%H%M%S")
+        dest = os.path.join(backup_dir, f"kaku_memory_{stamp}.sqlite")
+        src_conn = sqlite3.connect(self.db_path, timeout=5.0)
+        dst_conn = sqlite3.connect(dest)
+        try:
+            src_conn.backup(dst_conn)
+        finally:
+            dst_conn.close()
+            src_conn.close()
+
+        # Rotate old backups so disk stays lean
+        existing = sorted(
+            (os.path.join(backup_dir, f) for f in os.listdir(backup_dir) if f.startswith("kaku_memory_") and f.endswith(".sqlite")),
+            key=os.path.getmtime,
+            reverse=True,
+        )
+        for old_path in existing[max_backups:]:
+            try:
+                os.remove(old_path)
+            except OSError:
+                pass
+        return dest

@@ -94,16 +94,31 @@ def check_audio():
         print(f"  ⚠️  Error querying audio devices: {e}")
 
 def check_ollama():
-    print_header("4. LOCAL LLM RUNTIME (OLLAMA)")
+    print_header("4. LOCAL LLM RUNTIME (OLLAMA) & MODEL ROLES")
     url = "http://127.0.0.1:11434/api/tags"
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "Kaku-Doctor"})
-        with urllib.request.urlopen(req, timeout=2) as response:
+        with urllib.request.urlopen(req, timeout=2.5) as response:
             if response.status == 200:
                 data = json.loads(response.read().decode())
-                models = [m.get("name") for m in data.get("models", [])]
+                models = [m.get("name") for m in data.get("models", []) if m.get("name")]
                 print("  ✅ Ollama daemon is running on http://127.0.0.1:11434")
-                print(f"  • Installed models: {', '.join(models) if models else 'None (run: ollama pull llama3.2:3b)'}")
+                if not models:
+                    print("  • Installed models: None (run: ollama pull llama3.2:3b)")
+                    return
+                try:
+                    root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+                    if root_dir not in sys.path:
+                        sys.path.insert(0, root_dir)
+                    from brain.llm.catalog import MODEL_CATALOG, describe_model
+                    for name in models:
+                        info = describe_model(name)
+                        print(f"    - {name:<24} [{info.get('size_hint', 'Local'):<6}] {info.get('role', '')}")
+                    missing = [m for m in MODEL_CATALOG if m not in models]
+                    if missing:
+                        print(f"  ℹ️  Optional catalog models not installed: {', '.join(missing)}")
+                except Exception:
+                    print(f"  • Installed models: {', '.join(models)}")
     except Exception:
         print("  ❌ Ollama is NOT running or not installed.")
         print("     To install Ollama, visit: https://ollama.com/download")
@@ -113,12 +128,25 @@ def check_voice_and_desktop():
     print_header("5. SPEECH MODELS & PC LAUNCHER")
     root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     piper_model = os.path.join(root_dir, "models", "en_US-lessac-medium.onnx")
-    whisper_dir = os.path.join(root_dir, "models", "whisper", "models--Systran--faster-whisper-base.en")
+    whisper_dir = os.path.join(root_dir, "models", "whisper", "models--Systran--faster-whisper-small.en")
     launcher = os.path.join(root_dir, "launch_kaku.vbs")
 
     print(f"• Piper TTS Model:     {'✅ Ready' if os.path.isfile(piper_model) else '❌ Missing (run scripts/download_models.py)'}")
     print(f"• Whisper STT Cache:   {'✅ Ready' if os.path.isdir(whisper_dir) else '⚠️ Not pre-cached (run scripts/download_models.py)'}")
     print(f"• Desktop Launcher:    {'✅ Ready (launch_kaku.vbs)' if os.path.isfile(launcher) else '⚠️ Run scripts/create_desktop_icon.py'}")
+    db_path = os.path.join(root_dir, "data", "kaku_memory.sqlite")
+    if os.path.isfile(db_path):
+        try:
+            import sqlite3
+            conn = sqlite3.connect(db_path, timeout=3.0)
+            integrity = conn.execute("PRAGMA quick_check(1)").fetchone()[0]
+            jmode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+            vecs = conn.execute("SELECT COUNT(*) FROM semantic_memory").fetchone()[0]
+            msgs = conn.execute("SELECT COUNT(*) FROM conversation_history").fetchone()[0]
+            conn.close()
+            print(f"• SQLite Memory DB:    {'✅' if str(integrity).lower() == 'ok' else '⚠️'} {integrity} (mode={jmode}, {msgs} msgs, {vecs} vectors)")
+        except Exception as exc:
+            print(f"• SQLite Memory DB:    ⚠️ Check failed ({exc})")
 
 
 if __name__ == "__main__":

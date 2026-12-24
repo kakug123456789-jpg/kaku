@@ -1,5 +1,5 @@
 """
-KAKU — Mode 7 Study Mode Internet Research Engine
+KAKU — Mode 3 Scholar Internet Research Engine
 Fast, privacy-safe read-only web & Wikipedia search for academic studying and exam prep.
 """
 
@@ -7,9 +7,10 @@ import asyncio
 import html
 import logging
 import re
+import time
 import urllib.parse
 from html.parser import HTMLParser
-from typing import Dict, List
+from typing import Dict, List, Tuple
 
 import httpx
 
@@ -123,21 +124,72 @@ class _ReadableTextParser(HTMLParser):
 
 
 class StudyResearcher:
-    """Async read-only internet search & summary fetcher for KAKU Mode 7 (Study Mode)."""
+    """Async read-only internet search & summary fetcher for KAKU Mode 3 (Scholar)."""
+
+    _CACHE_TTL_S = 300.0
+    _MAX_CACHE_ENTRIES = 32
+
+    def __init__(self):
+        self._cache: Dict[str, Tuple[float, Dict[str, object]]] = {}
+        self._client: httpx.AsyncClient | None = None
+        self._client_loop: asyncio.AbstractEventLoop | None = None
+
+    def _get_client(self) -> httpx.AsyncClient:
+        loop = asyncio.get_running_loop()
+        if self._client is None or self._client.is_closed or self._client_loop is not loop:
+            self._client = httpx.AsyncClient(
+                timeout=httpx.Timeout(6.5, connect=3.5),
+                follow_redirects=True,
+                limits=httpx.Limits(max_keepalive_connections=6, max_connections=12),
+            )
+            self._client_loop = loop
+        return self._client
+
+    async def aclose(self) -> None:
+        if self._client is not None and not self._client.is_closed:
+            try:
+                await self._client.aclose()
+            except Exception:
+                pass
+        self._client = None
+        self._client_loop = None
+
+    _CONVERSATIONAL_FILLER = {
+        "hi", "hello", "hey", "thanks", "thank you", "good morning", "good evening",
+        "good night", "how are you", "who are you", "ok", "okay", "yes", "no", "cancel",
+        "aloha", "cool", "nice", "great", "awesome", "alright", "fine", "noted", "got it",
+        "hold on", "wait a second", "one second", "one minute", "never mind",
+    }
+    _KNOWLEDGE_INTENT_RE = re.compile(
+        r"\b(what|why|how|when|where|which|who|explain|teach|define|compare|difference|"
+        r"summarize|quiz|proof|prove|derive|complexity|algorithm|formula|example|code|"
+        r"implement|architecture|theory|search|research|study|concept|meaning)\b",
+        re.IGNORECASE,
+    )
+    _PERSONAL_CHAT_RE = re.compile(
+        r"^(?:i'm|i am|i will|i'll|i want you to|now listen|listen to me|don't answer|"
+        r"going to|need to|gonna|just|taking a|let me|brb|wait|pause|hold|so basically)\b",
+        re.IGNORECASE,
+    )
 
     @staticmethod
     def should_auto_research(user_text: str) -> bool:
-        """Determines whether a Study Mode query benefits from live web grounding."""
-        low = user_text.lower().strip()
-        if len(low) <= 4:
+        """Triggers live web research only for genuine knowledge/study queries, never casual remarks."""
+        low = user_text.lower().strip().rstrip(".!")
+        if len(low) <= 4 or low in StudyResearcher._CONVERSATIONAL_FILLER:
             return False
-        smalltalk = {
-            "hi", "hello", "hey", "thanks", "thank you", "good morning", "good evening",
-            "how are you", "who are you", "ok", "okay", "yes", "no", "cancel",
-        }
-        if low in smalltalk or any(low.startswith(p) for p in ("open ", "close ", "set volume", "mute", "unmute", "what time", "system status")):
+        if any(low.startswith(p) for p in ("open ", "close ", "set volume", "mute", "unmute", "what time", "system status", "switch to ")):
             return False
-        return True
+        if StudyResearcher._PERSONAL_CHAT_RE.search(low) and "?" not in user_text:
+            return False
+        if "?" in user_text or StudyResearcher._KNOWLEDGE_INTENT_RE.search(low):
+            # Avoid firing web search on long spoken monologues (>20 words) unless it's a direct question
+            if "?" not in user_text and len(low.split()) > 20:
+                return False
+            return True
+        # Require at least 3 meaningful non-trivial words for short keyword/topic lookups
+        words = [w for w in re.findall(r"[a-zA-Z0-9]+", low) if len(w) >= 3]
+        return 3 <= len(words) <= 10
 
     @staticmethod
     def _normalize_study_query(query: str) -> str:
@@ -170,28 +222,35 @@ class StudyResearcher:
                 headers=headers,
             )
             resp.raise_for_status()
-            hits = resp.json().get("query", {}).get("search", [])
-            results: List[Dict[str, str]] = []
-            for item in hits[:2]:
+            hits = resp.json().get("query", {}).get("search", [])[:2]
+
+            async def _fetch_wiki_summary(item: dict):
                 title = item.get("title", "")
                 if not title:
-                    continue
+                    return None
                 slug = urllib.parse.quote(title.replace(" ", "_"), safe="")
                 sum_resp = await client.get(
                     f"https://en.wikipedia.org/api/rest_v1/page/summary/{slug}",
                     headers=headers,
                 )
-                if sum_resp.status_code == 200:
-                    sdata = sum_resp.json()
-                    extract = (sdata.get("extract") or "").strip()
-                    if extract:
-                        results.append({
-                            "title": sdata.get("title", title),
-                            "url": sdata.get("content_urls", {}).get("desktop", {}).get("page", f"https://en.wikipedia.org/wiki/{slug}"),
-                            "snippet": extract[:650],
-                            "source": "Wikipedia",
-                        })
-            return results
+                if sum_resp.status_code != 200:
+                    return None
+                sdata = sum_resp.json()
+                extract = (sdata.get("extract") or "").strip()
+                if not extract:
+                    return None
+                return {
+                    "title": sdata.get("title", title),
+                    "url": sdata.get("content_urls", {}).get("desktop", {}).get("page", f"https://en.wikipedia.org/wiki/{slug}"),
+                    "snippet": extract[:460],
+                    "source": "Wikipedia",
+                }
+
+            gathered = await asyncio.gather(
+                *[_fetch_wiki_summary(item) for item in hits],
+                return_exceptions=True,
+            )
+            return [r for r in gathered if isinstance(r, dict)]
         except Exception as e:
             logger.debug("Wikipedia search skipped (%s)", e)
             return []
@@ -226,37 +285,44 @@ class StudyResearcher:
         except Exception:
             return ""
 
-    async def search_and_gather(self, query: str, max_sources: int = 5) -> Dict[str, object]:
+    async def search_and_gather(self, query: str, max_sources: int = 3) -> Dict[str, object]:
         """
-        Concurrently searches Wikipedia and DuckDuckGo and optionally pulls a deeper excerpt
-        from the top web result, returning structured sources + LLM grounding context.
+        Concurrently searches Wikipedia and DuckDuckGo with TTL caching and tight timeouts
+        for sub-second Study Mode grounding.
         """
         clean_q = self._normalize_study_query(query)
+        cache_key = clean_q.lower()
+        now = time.time()
+        cached = self._cache.get(cache_key)
+        if cached and (now - cached[0]) < self._CACHE_TTL_S:
+            return dict(cached[1])
 
-        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
-            wiki_task = self._search_wikipedia(client, clean_q)
-            ddg_task = self._search_ddg(client, clean_q, max_results=4)
-            wiki_res, ddg_res = await asyncio.gather(wiki_task, ddg_task, return_exceptions=True)
+        client = self._get_client()
+        wiki_task = self._search_wikipedia(client, clean_q)
+        ddg_task = self._search_ddg(client, clean_q, max_results=3)
+        wiki_res, ddg_res = await asyncio.gather(wiki_task, ddg_task, return_exceptions=True)
 
-            combined: List[Dict[str, str]] = []
-            seen_urls: set = set()
-            for bucket in (wiki_res, ddg_res):
-                if isinstance(bucket, list):
-                    for item in bucket:
-                        u = item.get("url", "")
-                        if u and u not in seen_urls:
-                            seen_urls.add(u)
-                            combined.append(item)
+        combined: List[Dict[str, str]] = []
+        seen_urls: set = set()
+        for bucket in (wiki_res, ddg_res):
+            if isinstance(bucket, list):
+                for item in bucket:
+                    u = item.get("url", "")
+                    if u and u not in seen_urls:
+                        seen_urls.add(u)
+                        item["snippet"] = (item.get("snippet") or "")[:420]
+                        combined.append(item)
 
-            combined = combined[:max_sources]
+        combined = combined[:max_sources]
 
-            # Pull a richer excerpt from the top web article if Wikipedia didn't give enough
-            if combined and not any(s.get("source") == "Wikipedia" and len(s.get("snippet", "")) > 250 for s in combined):
-                top_web = next((s for s in combined if s.get("source") == "Web"), None)
-                if top_web:
-                    excerpt = await self._fetch_page_excerpt(client, top_web["url"], max_chars=1400)
-                    if len(excerpt) > len(top_web.get("snippet", "")):
-                        top_web["snippet"] = excerpt[:900]
+        # Only fetch page body if total snippet material is genuinely sparse
+        total_snippet_len = sum(len(s.get("snippet", "")) for s in combined)
+        if combined and total_snippet_len < 160:
+            top_web = next((s for s in combined if s.get("source") == "Web"), None)
+            if top_web:
+                excerpt = await self._fetch_page_excerpt(client, top_web["url"], max_chars=900)
+                if len(excerpt) > len(top_web.get("snippet", "")):
+                    top_web["snippet"] = excerpt[:450]
 
         if not combined:
             return {
@@ -270,9 +336,14 @@ class StudyResearcher:
         for i, src in enumerate(combined, start=1):
             lines.append(f"{i}. {src['title']} ({src['source']} | {src['url']}): {src['snippet']}")
 
-        return {
+        payload = {
             "ok": True,
             "query": clean_q,
             "sources": combined,
             "context": "\n".join(lines),
         }
+        if len(self._cache) >= self._MAX_CACHE_ENTRIES:
+            oldest_key = min(self._cache, key=lambda k: self._cache[k][0])
+            self._cache.pop(oldest_key, None)
+        self._cache[cache_key] = (now, payload)
+        return dict(payload)

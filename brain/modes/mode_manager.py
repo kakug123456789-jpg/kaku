@@ -1,10 +1,15 @@
 """
-KAKU — Operational Mode Manager & Privacy Guard (Modes 1–7)
-Enforces strict per-mode hardware, file access, file modification, study internet, and safety boundaries.
+KAKU — 4-Mode Progressive Operational Matrix & Capability Guard
+Four clean, non-overlapping capability tiers from air-gapped text to full autonomy:
+  M1 Lockdown  — Silent zero-peripheral text console (llama3.2:3b)
+  M2 Assistant — Live voice, apps, controls & read-only files (llama3.2:3b)
+  M3 Scholar   — Study web research, image/audio vision & DeepSeek-R1 reasoning (gemma4:e4b / deepseek-r1:8b)
+  M4 Builder   — Code studio, file edits & safety-gated autopilot (qwen2.5-coder:7b)
 """
 
+import json
 from dataclasses import asdict, dataclass
-from typing import Dict, Tuple
+from typing import Dict, Optional, Tuple
 
 
 @dataclass(frozen=True)
@@ -16,15 +21,19 @@ class ModeSpec:
     badge: str
     rarity: str
     description: str
-    allow_mic: bool
-    allow_speaker: bool
-    allow_camera: bool
-    allow_apps: bool
-    allow_files: bool
+    primary_model: str
+    fallback_models: Tuple[str, ...]
+    model_role: str
+    think_mode: str = "off"  # "off" | "on" | "auto"
+    allow_mic: bool = False
+    allow_speaker: bool = False
+    allow_camera: bool = False
+    allow_apps: bool = False
+    allow_files: bool = False
     allow_file_write: bool = False
     allow_autopilot: bool = False
-    allow_robotics: bool = False
     allow_internet: bool = False
+    allow_multimodal: bool = False
     require_web_permission: bool = True
     forbid_data_upload: bool = True
 
@@ -35,86 +44,70 @@ class ModeSpec:
 MODE_SPECS: Dict[int, ModeSpec] = {
     1: ModeSpec(
         id=1,
-        key="text_only",
-        name="Mode 1: Text-Only Lockdown",
-        short_name="Text Only",
+        key="lockdown",
+        name="Mode 1: Sovereign Text Lockdown",
+        short_name="Lockdown",
         badge="M1 • LOCKDOWN",
         rarity="standard",
-        description="Text chat only. Microphone, speaker, camera, apps, files, and PC controls are strictly blocked.",
+        description="Silent, zero-peripheral text chat. Microphone, speakers, camera, files, apps, and web remain strictly locked.",
+        primary_model="llama3.2:3b",
+        fallback_models=("gemma4:e4b", "qwen3.5:9b"),
+        model_role="Instant Private Text Core",
+        think_mode="off",
         allow_mic=False,
         allow_speaker=False,
-        allow_camera=False,
-        allow_apps=False,
-        allow_files=False,
     ),
     2: ModeSpec(
         id=2,
-        key="voice_chat",
-        name="Mode 2: Voice Conversation",
-        short_name="Voice Chat",
-        badge="M2 • VOICE",
+        key="assistant",
+        name="Mode 2: Voice & Workstation Assistant",
+        short_name="Assistant",
+        badge="M2 • ASSISTANT",
         rarity="standard",
-        description="Two-way voice conversation (mic + speaker) and Q&A. No app, file, or system control.",
+        description="Low-latency two-way English voice, app launcher, media/power controls, and read-only access to local files and folders.",
+        primary_model="llama3.2:3b",
+        fallback_models=("qwen2.5-coder:7b", "gemma4:e4b"),
+        model_role="Low-Latency Voice & Dispatch Core",
+        think_mode="off",
         allow_mic=True,
         allow_speaker=True,
-        allow_camera=False,
-        allow_apps=False,
-        allow_files=False,
-    ),
-    3: ModeSpec(
-        id=3,
-        key="app_operator",
-        name="Mode 3: App & File Operator",
-        short_name="Apps & Files",
-        badge="M3 • OPERATOR",
-        rarity="standard",
-        description="Voice & text chat, opening/closing apps, volume/media, and full read/browse access to local files and folders.",
-        allow_mic=True,
-        allow_speaker=True,
-        allow_camera=False,
         allow_apps=True,
         allow_files=True,
         allow_file_write=False,
     ),
+    3: ModeSpec(
+        id=3,
+        key="scholar",
+        name="Mode 3: Scholar — Study, Vision & Reasoning",
+        short_name="Scholar",
+        badge="M3 • SCHOLAR",
+        rarity="study",
+        description="Unified intelligence lab: live web/Wikipedia research, semantic note recall, image/audio analysis (Gemma 4 E4B), and auto DeepSeek-R1 proofs & deep reasoning.",
+        primary_model="gemma4:e4b",
+        fallback_models=("deepseek-r1:8b", "qwen3.5:9b", "llama3.2:3b"),
+        model_role="Study, Multimodal & Reasoning Lab",
+        think_mode="auto",
+        allow_mic=True,
+        allow_speaker=True,
+        allow_apps=True,
+        allow_files=True,
+        allow_file_write=False,
+        allow_internet=True,
+        allow_multimodal=True,
+        require_web_permission=False,
+    ),
     4: ModeSpec(
         id=4,
-        key="cse_aiml_studio",
-        name="Mode 4: CSE AI/ML Mentor & File Studio",
-        short_name="Studio & Edit",
-        badge="M4 • STUDIO",
-        rarity="standard",
-        description="Full file access PLUS creating, editing, and modifying project files, scaffolding CSE AI/ML apps, and coding mentorship.",
-        allow_mic=True,
-        allow_speaker=True,
-        allow_camera=False,
-        allow_apps=True,
-        allow_files=True,
-        allow_file_write=True,
-    ),
-    5: ModeSpec(
-        id=5,
-        key="autopilot",
-        name="Mode 5: Auto-Pilot Task Executor",
-        short_name="Auto-Pilot",
-        badge="M5 • AUTOPILOT",
-        rarity="minimum_usage",
-        description="Autonomous multi-step task completion across files and PC tools. Only pauses to ask permission and explain why if an action is risky or unacceptable.",
-        allow_mic=True,
-        allow_speaker=True,
-        allow_camera=False,
-        allow_apps=True,
-        allow_files=True,
-        allow_file_write=True,
-        allow_autopilot=True,
-    ),
-    6: ModeSpec(
-        id=6,
-        key="kaku_the_knight",
-        name="Mode 6: KAKU The Knight",
-        short_name="KAKU The Knight",
-        badge="M6 • KNIGHT",
-        rarity="extremely_rare",
-        description="Reserved for physical robotics suit integration (sensors, actuators, telemetry, E-STOP interlock).",
+        key="builder",
+        name="Mode 4: Builder — Code Studio & Auto-Pilot",
+        short_name="Builder",
+        badge="M4 • BUILDER",
+        rarity="warn",
+        description="Full engineering workstation: scaffold and edit code projects, preview artifacts in Canvas, and run multi-step tasks with safety permission pauses.",
+        primary_model="qwen2.5-coder:7b",
+        fallback_models=("qwen3.5:9b", "gemma4:e4b", "llama3.2:3b"),
+        model_role="Autonomous Code & Project Studio",
+        think_mode="off",
         allow_mic=True,
         allow_speaker=True,
         allow_camera=True,
@@ -122,39 +115,84 @@ MODE_SPECS: Dict[int, ModeSpec] = {
         allow_files=True,
         allow_file_write=True,
         allow_autopilot=True,
-        allow_robotics=True,
     ),
-    7: ModeSpec(
-        id=7,
-        key="study_mode",
-        name="Mode 7: Study Mode (Internet Tutor)",
-        short_name="Study Mode",
-        badge="M7 • STUDY",
-        rarity="study",
-        description="Focused study companion with live internet research, concept explanations, quizzes, and read access to local notes and code.",
-        allow_mic=True,
-        allow_speaker=True,
-        allow_camera=False,
-        allow_apps=True,
-        allow_files=True,
-        allow_file_write=False,
-        allow_autopilot=False,
-        allow_internet=True,
-        require_web_permission=False,
-    ),
+}
+
+# Seamless migration map from previous 8- and 9-mode persisted preferences
+_LEGACY_MODE_MAP: Dict[int, int] = {
+    1: 1,
+    2: 2,
+    3: 2,
+    4: 3,
+    5: 3,
+    6: 4,
+    7: 4,
+    8: 4,
+    9: 3,
 }
 
 
 class ModeManager:
-    """Manages active KAKU mode, persistence, and capability checks."""
+    """Manages active KAKU operational mode, persistence, and capability verification."""
 
     def __init__(self, memory_manager=None, default_mode: int = 1):
         self.memory = memory_manager
         self.active_mode_id: int = default_mode
+        self.model_overrides: Dict[int, str] = {}
         if self.memory is not None:
             saved = self.memory.get_preference("active_mode")
-            if saved and saved.isdigit() and int(saved) in MODE_SPECS:
-                self.active_mode_id = int(saved)
+            if saved and saved.isdigit():
+                parsed = int(saved)
+                mapped = _LEGACY_MODE_MAP.get(parsed, default_mode)
+                if mapped in MODE_SPECS:
+                    self.active_mode_id = mapped
+            raw_overrides = self.memory.get_preference("mode_model_overrides")
+            if raw_overrides:
+                try:
+                    parsed_map = json.loads(raw_overrides)
+                    if isinstance(parsed_map, dict):
+                        for k, v in parsed_map.items():
+                            mid = int(k)
+                            if mid in MODE_SPECS and isinstance(v, str) and v.strip():
+                                self.model_overrides[mid] = v.strip()
+                except Exception:
+                    self.model_overrides = {}
+
+    def _save_model_overrides(self) -> None:
+        if self.memory is not None:
+            self.memory.set_preference(
+                "mode_model_overrides",
+                json.dumps({str(k): v for k, v in sorted(self.model_overrides.items())}),
+            )
+
+    def get_model_for_mode(self, mode_id: Optional[int] = None) -> str:
+        """Returns the user's chosen model override for *mode_id*, or its default primary_model."""
+        mid = self.active_mode_id if mode_id is None else mode_id
+        spec = MODE_SPECS[mid]
+        return self.model_overrides.get(mid) or spec.primary_model
+
+    def get_model_override(self, mode_id: Optional[int] = None) -> Optional[str]:
+        mid = self.active_mode_id if mode_id is None else mode_id
+        return self.model_overrides.get(mid)
+
+    def set_mode_model(self, mode_id: int, model_name: str) -> str:
+        """Persists a per-mode model override; empty string resets back to the mode default."""
+        if mode_id not in MODE_SPECS:
+            raise ValueError(f"Invalid mode {mode_id}. Valid modes are 1 through {max(MODE_SPECS)}.")
+        clean = (model_name or "").strip()
+        if not clean or clean == MODE_SPECS[mode_id].primary_model:
+            self.model_overrides.pop(mode_id, None)
+        else:
+            self.model_overrides[mode_id] = clean
+        self._save_model_overrides()
+        return self.get_model_for_mode(mode_id)
+
+    def mode_to_dict(self, mode_id: int) -> Dict[str, object]:
+        data = MODE_SPECS[mode_id].to_dict()
+        override = self.model_overrides.get(mode_id)
+        data["model_override"] = override or ""
+        data["effective_model"] = override or MODE_SPECS[mode_id].primary_model
+        return data
 
     @property
     def current(self) -> ModeSpec:
@@ -183,19 +221,22 @@ class ModeManager:
     def can_write_files(self) -> bool:
         return self.current.allow_file_write
 
+    def can_use_multimodal(self) -> bool:
+        return self.current.allow_multimodal
+
     def check_capability(self, capability: str) -> Tuple[bool, str]:
         """Checks whether *capability* is permitted under the active mode."""
         m = self.current
         mapping = {
-            "mic": (m.allow_mic, f"Microphone access is disabled in {m.name}. Switch to Mode 2 or higher."),
-            "speaker": (m.allow_speaker, f"Speaker output is disabled in {m.name}. Switch to Mode 2 or higher."),
-            "camera": (m.allow_camera, "Camera access is only permitted in Mode 6 (KAKU The Knight)."),
-            "apps": (m.allow_apps, f"Opening/closing apps and PC controls are blocked in {m.name}. Switch to Mode 3 or higher."),
-            "files": (m.allow_files, f"File access is blocked in {m.name}. Switch to Mode 3 (App & File Operator) or higher."),
-            "file_write": (m.allow_file_write, f"Creating or modifying files is blocked in {m.name}. Switch to Mode 4 (CSE AI/ML Studio) or Mode 5 (Auto-Pilot)."),
-            "autopilot": (m.allow_autopilot, "Autonomous multi-step PC execution is only enabled in Mode 5 (Auto-Pilot)."),
-            "robotics": (m.allow_robotics, "Robotics hardware controls require Mode 6 (KAKU The Knight)."),
-            "internet": (m.allow_internet, f"Direct internet study research is only active in Mode 7 (Study Mode). Ask me to switch to Study Mode, or request a web search."),
+            "mic": (m.allow_mic, f"Microphone access is disabled in {m.name}. Switch to Mode 2 (Assistant) or higher."),
+            "speaker": (m.allow_speaker, f"Speaker output is disabled in {m.name}. Switch to Mode 2 (Assistant) or higher."),
+            "camera": (m.allow_camera, "Camera access is reserved for Mode 4 (Builder)."),
+            "apps": (m.allow_apps, f"Opening/closing apps and PC controls are blocked in {m.name}. Switch to Mode 2 (Assistant) or higher."),
+            "files": (m.allow_files, f"File access is blocked in {m.name}. Switch to Mode 2 (Assistant) or higher."),
+            "file_write": (m.allow_file_write, f"Creating or modifying files is blocked in {m.name}. Switch to Mode 4 (Builder)."),
+            "autopilot": (m.allow_autopilot, "Autonomous multi-step execution is reserved for Mode 4 (Builder)."),
+            "internet": (m.allow_internet, "Live academic internet research is dedicated to Mode 3 (Scholar)."),
+            "multimodal": (m.allow_multimodal, "On-demand image and audio analysis requires Mode 3 (Scholar)."),
         }
         if capability not in mapping:
             return (False, f"Unknown capability '{capability}'.")
@@ -203,8 +244,9 @@ class ModeManager:
 
     def list_modes_payload(self) -> Dict[str, object]:
         return {
-            "active_mode": self.current.to_dict(),
-            "modes": [MODE_SPECS[i].to_dict() for i in sorted(MODE_SPECS)],
+            "active_mode": self.mode_to_dict(self.active_mode_id),
+            "modes": [self.mode_to_dict(i) for i in sorted(MODE_SPECS)],
+            "model_overrides": {str(k): v for k, v in sorted(self.model_overrides.items())},
             "privacy_rules": {
                 "require_web_permission": self.current.require_web_permission,
                 "forbid_data_upload": self.current.forbid_data_upload,

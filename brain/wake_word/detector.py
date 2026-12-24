@@ -5,6 +5,7 @@ Supports openWakeWord with ultra-fast fallback matching.
 """
 
 import logging
+import re
 import numpy as np
 from typing import Optional
 
@@ -17,6 +18,10 @@ _WAKE_TRIGGERS = [
     "hey caku,", "hey caku", "caku,", "caku", "hey cuckoo", "cuckoo",
     "hey goku,", "hey goku", "goku,", "goku", "hey coco", "coco",
 ]
+_WAKE_WORD_RE = re.compile(
+    r"\b(?:" + "|".join(sorted({re.escape(t.rstrip(",")) for t in _WAKE_TRIGGERS}, key=len, reverse=True)) + r")\b",
+    re.IGNORECASE,
+)
 
 
 class WakeWordDetector:
@@ -56,11 +61,11 @@ class WakeWordDetector:
 
     def verify_wake_phrase(self, text: str) -> bool:
         """
-        Text fallback verification to strip or detect wake-word prefix in transcribed text.
-        e.g., 'hey kaku what time is it' -> True
+        Word-boundary text verification to detect wake-word trigger without substring false positives.
+        e.g., 'hey kaku what time is it' -> True, 'coconut' -> False
         """
-        cleaned = text.lower().strip()
-        return any(cleaned.startswith(t.rstrip(",")) or t.rstrip(",") in cleaned for t in _WAKE_TRIGGERS)
+        cleaned = (text or "").strip()
+        return bool(_WAKE_WORD_RE.search(cleaned))
 
     def strip_wake_phrase(self, text: str) -> str:
         """Strips the trigger word from the transcribed sentence."""

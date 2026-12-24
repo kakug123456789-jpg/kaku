@@ -10,6 +10,7 @@ import datetime
 import json
 import logging
 import os
+import shlex
 import subprocess
 import urllib.parse
 import webbrowser
@@ -147,15 +148,20 @@ class SystemTools:
         """Opens an indexed LaptopItem (app, folder, file, setting, or web URL)."""
         try:
             if item.kind == "web":
+                if not str(item.target or "").lower().startswith(("http://", "https://")):
+                    return f"Refused to open non-HTTP URL for {item.name}."
                 webbrowser.open(item.target)
                 return f"Opening {item.name} in your browser."
             if item.target.startswith("shell:AppsFolder\\"):
-                subprocess.Popen(["explorer.exe", item.target])
+                subprocess.Popen(["explorer.exe", item.target], creationflags=_NO_WINDOW)
                 return f"Opening {item.name}."
             if item.target.startswith("ms-settings:") or os.path.exists(item.target):
                 os.startfile(item.target)
                 return f"Opening {item.name}."
-            subprocess.Popen(item.target, shell=True)
+            parts = shlex.split(item.target, posix=False)
+            if not parts:
+                return f"Could not launch {item.name}: empty target."
+            subprocess.Popen(parts, shell=False, creationflags=_NO_WINDOW)
             return f"Launching {item.name}."
         except Exception as e:
             logger.error("❌ Failed to open %s (%s): %s", item.name, item.target, e)
@@ -179,7 +185,7 @@ class SystemTools:
             if not allow_files:
                 return {
                     "status": "blocked_files",
-                    "reply": "Opening local files and folders is blocked in your current mode. Switch to Mode 3 (App & File Operator) or higher.",
+                    "reply": "Opening local files and folders is blocked in your current mode. Switch to Mode 2 (Assistant) or higher.",
                     "options": [],
                 }
             item = LaptopItem(name=os.path.basename(cleaned) or cleaned, kind="folder" if os.path.isdir(cleaned) else "file", target=cleaned)
@@ -204,7 +210,7 @@ class SystemTools:
             if not allow_files and chosen.kind in ("file", "folder"):
                 return {
                     "status": "blocked_files",
-                    "reply": f"'{chosen.name}' is a {chosen.kind}, and file/folder access is disabled in this mode. Switch to Mode 3 or higher.",
+                    "reply": f"'{chosen.name}' is a {chosen.kind}, and file/folder access is disabled in this mode. Switch to Mode 2 or higher.",
                     "options": [],
                 }
             if chosen.kind == "web":
@@ -223,7 +229,7 @@ class SystemTools:
                 if not items:
                     return {
                         "status": "blocked_files",
-                        "reply": "That matches files/folders, which require Mode 3 or higher.",
+                        "reply": "That matches files/folders, which require Mode 2 or higher.",
                         "options": [],
                     }
             lines = [f"{idx}. {it.name} ({it.kind})" for idx, it in enumerate(items, start=1)]
@@ -266,13 +272,21 @@ class SystemTools:
         os.makedirs(out_dir, exist_ok=True)
         ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         out_path = os.path.join(out_dir, f"kaku_screenshot_{ts}.png")
+        try:
+            from PIL import ImageGrab
+            img = ImageGrab.grab(all_screens=True)
+            img.save(out_path, format="PNG")
+            return f"Screenshot saved to {out_path}."
+        except Exception:
+            pass
+        safe_out_ps = out_path.replace("'", "''")
         ps_cmd = (
             "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; "
             "$b = [System.Windows.Forms.SystemInformation]::VirtualScreen; "
             "$bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height; "
             "$g = [System.Drawing.Graphics]::FromImage($bmp); "
             "$g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); "
-            f"$bmp.Save('{out_path}', [System.Drawing.Imaging.ImageFormat]::Png); "
+            f"$bmp.Save('{safe_out_ps}', [System.Drawing.Imaging.ImageFormat]::Png); "
             "$g.Dispose(); $bmp.Dispose()"
         )
         try:
@@ -332,17 +346,26 @@ class SystemTools:
 
     @classmethod
     def close_app(cls, process_name: str) -> str:
-        """Closes a running Windows application gracefully via WM_CLOSE / psutil without spawning terminals."""
+        """Closes a running Windows application gracefully via WM_CLOSE while protecting OS and KAKU."""
         clean = process_name.strip().lower()
+        protected = {"explorer", "dwm", "csrss", "wininit", "winlogon", "lsass", "services", "system", "kaku"}
+        if not clean or clean in protected:
+            return f"Refused to close protected process '{process_name}'."
         try:
             import psutil
             WM_CLOSE = 0x0010
+            self_pid = os.getpid()
             matched_pids: set = set()
 
             for proc in psutil.process_iter(["pid", "name"]):
+                if proc.info["pid"] == self_pid:
+                    continue
                 pname = (proc.info.get("name") or "").lower()
-                if os.path.splitext(pname)[0] == clean or pname == clean:
+                stem = os.path.splitext(pname)[0]
+                if stem == clean or pname == clean:
                     matched_pids.add(proc.info["pid"])
+
+            closed_pids: set = set()
 
             @_WNDENUMPROC
             def _enum_close(hwnd, _lparam):
@@ -350,19 +373,25 @@ class SystemTools:
                     return True
                 pid = wt.DWORD(0)
                 _win_user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-                length = _win_user32.GetWindowTextLengthW(hwnd)
-                title = ""
-                if length > 0:
-                    buf = ctypes.create_unicode_buffer(length + 1)
-                    _win_user32.GetWindowTextW(hwnd, buf, length + 1)
-                    title = buf.value.lower()
-                if int(pid.value) in matched_pids or (clean and clean in title):
-                    matched_pids.add(int(pid.value))
+                pid_val = int(pid.value)
+                if pid_val == self_pid:
+                    return True
+                if pid_val in matched_pids:
+                    closed_pids.add(pid_val)
                     _win_user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+                elif not matched_pids and len(clean) >= 4:
+                    length = _win_user32.GetWindowTextLengthW(hwnd)
+                    if length > 0:
+                        buf = ctypes.create_unicode_buffer(length + 1)
+                        _win_user32.GetWindowTextW(hwnd, buf, length + 1)
+                        title = buf.value.lower()
+                        if clean in title and "kaku" not in title:
+                            closed_pids.add(pid_val)
+                            _win_user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
                 return True
 
             _win_user32.EnumWindows(_enum_close, 0)
-            if not matched_pids:
+            if not closed_pids:
                 return f"No running window found matching {process_name}."
             return f"Closed {process_name}."
         except Exception as e:

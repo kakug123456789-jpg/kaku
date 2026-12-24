@@ -1,358 +1,293 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>KAKU — Mission Control</title>
-    <meta name="description" content="Autonomous, Private Jarvis-like Windows PC Assistant and Mission Control.">
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='45' fill='%2300d2ff'/></svg>">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KAKU — Sovereign Intelligence Workstation</title>
+  <link rel="stylesheet" href="/static/css/design-system.css?v=20261224c" />
 </head>
-<body>
-    <div class="mesh-background"></div>
-
-    <!-- Confirmation Modal for Mode 5 / Mode 6 -->
-    <div class="modal-backdrop" id="mode-modal" style="display: none;">
-        <div class="modal-card glass-card">
-            <h3 id="modal-title">Confirm Mode Switch</h3>
-            <p id="modal-body"></p>
-            <div class="modal-actions">
-                <button type="button" class="btn-ghost" id="modal-cancel">Cancel</button>
-                <button type="button" class="btn-primary" id="modal-confirm">Activate Mode</button>
-            </div>
+<body data-mode="1">
+  <div class="app-shell">
+    <!-- Left Command Rail -->
+    <aside class="rail" id="rail" aria-label="Operational modes and threads">
+      <div class="rail-header">
+        <div class="brand">
+          <div class="brand-mark" data-icon="brand" data-icon-size="16"></div>
+          <div class="brand-wordmark">
+            <span class="brand-title">KAKU</span>
+            <span class="brand-sub">LOCAL AI · v2.2</span>
+          </div>
         </div>
+        <button type="button" class="btn-icon" id="palette-open-btn" title="Command palette (Ctrl+K)" data-icon="command" data-icon-size="14"></button>
+      </div>
+
+      <button type="button" class="new-chat-btn" id="new-chat-btn" title="Start a new conversation thread">
+        <span data-icon="plus" data-icon-size="14"></span>
+        <span>New Chat</span>
+        <span class="kbd-inline">/new</span>
+      </button>
+
+      <nav class="rail-scroll" id="rail-scroll">
+        <div id="mode-rail-groups"></div>
+        <div class="thread-section">
+          <div class="mode-group-label">Recent Threads</div>
+          <input type="search" class="thread-search" id="thread-search-input" placeholder="Search history..." aria-label="Filter saved threads" />
+          <div id="thread-list"></div>
+        </div>
+      </nav>
+
+      <div class="rail-footer">
+        <div class="telemetry-grid">
+          <div class="telemetry-cell">
+            <span class="telemetry-label">CPU</span>
+            <span class="telemetry-value" id="tel-cpu">—</span>
+            <div class="tel-bar"><div class="tel-bar-fill" id="tel-cpu-bar"></div></div>
+          </div>
+          <div class="telemetry-cell">
+            <span class="telemetry-label">RAM</span>
+            <span class="telemetry-value" id="tel-ram">—</span>
+            <div class="tel-bar"><div class="tel-bar-fill" id="tel-ram-bar"></div></div>
+          </div>
+          <div class="telemetry-cell">
+            <span class="telemetry-label">AVG</span>
+            <span class="telemetry-value" id="tel-lat">—</span>
+            <div class="tel-bar"><div class="tel-bar-fill accent" id="tel-lat-bar" style="width:100%"></div></div>
+          </div>
+        </div>
+        <div class="rail-status-row">
+          <div class="status-dot-wrap">
+            <span class="dot" id="rail-node-dot"></span>
+            <span id="rail-node-text">Connecting...</span>
+          </div>
+          <button type="button" class="vitals-pill" id="vitals-chip-btn" title="Open internal organ vitals & self-heal">—%</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Primary Workspace -->
+    <main class="workspace">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="btn-icon" id="rail-toggle-btn" title="Toggle sidebar (Ctrl+B)" data-icon="panel" data-icon-size="14"></button>
+          <div class="topbar-title-block">
+            <span class="topbar-mode-title" id="topbar-mode-title">Mode 1: Sovereign Text Lockdown</span>
+          </div>
+          <div class="cap-strip" id="cap-strip" aria-label="Mode capabilities"></div>
+        </div>
+
+        <div class="topbar-right">
+          <button type="button" class="cmd-trigger" id="topbar-cmd-btn" title="Search modes, threads & commands (Ctrl+K)">
+            <span data-icon="search" data-icon-size="12"></span>
+            <span>Search</span>
+            <kbd>⌘K</kbd>
+          </button>
+          <button type="button" class="engine-pill" id="engine-pill" aria-haspopup="dialog" aria-expanded="false" title="Click to choose model & inspect abilities for any mode">
+            <span class="dot ok" id="engine-dot"></span>
+            <span id="engine-text">llama3.2:3b</span>
+            <span class="engine-caret" aria-hidden="true">▾</span>
+          </button>
+          <button type="button" class="btn-stop" id="topbar-stop-btn" title="Abort generation/playback (Esc or say STOP STOP)">
+            <span data-icon="stop" data-icon-size="11"></span>
+            <span>Stop</span>
+          </button>
+          <button type="button" class="btn-icon" id="guide-open-btn" title="Shortcuts & powers guide (?)" style="font-family:var(--font-mono);font-size:12px;font-weight:700;">?</button>
+          <button type="button" class="btn-icon" id="export-btn" title="Export conversation as Markdown" data-icon="download" data-icon-size="14"></button>
+          <button type="button" class="btn-icon" id="clear-btn" title="Clear session" data-icon="trash" data-icon-size="14"></button>
+          <button type="button" class="btn-ghost" id="inspector-toggle-btn" title="Toggle Inspector & Canvas">
+            <span data-icon="panel" data-icon-size="14"></span>
+            <span>Inspector</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Unified Sleek Mode 3 Scholar Dock (replaces 3 stacked bars, reclaiming ~100px!) -->
+      <section class="context-bar hidden" id="ctx-scholar">
+        <div class="context-bar-inner">
+          <span class="ctx-tag emerald">Scholar</span>
+          <input type="text" class="ctx-input" id="study-query-input" placeholder="Search web & Wikipedia sources..." />
+          <button type="button" class="btn-ghost" id="study-search-btn" title="Research topic online">
+            <span data-icon="search" data-icon-size="13"></span>
+            <span>Research</span>
+          </button>
+          <div class="dropzone-pill" id="media-dropzone" title="Drop or pick an image/audio file for Gemma 4 E4B">
+            <span data-icon="upload" data-icon-size="12"></span>
+            <span>Vision / Audio</span>
+            <input type="file" id="media-file-input" class="hidden" accept="image/*,audio/*,.wav,.mp3,.m4a,.ogg,.flac" />
+          </div>
+          <div class="media-chip hidden" id="media-staged-chip"></div>
+          <span class="ctx-tag violet" title="Proofs & derivations auto-route to DeepSeek-R1">Auto R1</span>
+          <button type="button" class="btn-ghost" id="study-index-btn" title="Index local notes for semantic recall">
+            <span data-icon="database" data-icon-size="12"></span>
+            <span>RAG</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Sleek Mode 4 Builder Dock -->
+      <section class="context-bar hidden" id="ctx-builder">
+        <div class="context-bar-inner">
+          <span class="ctx-tag amber">Builder</span>
+          <span class="ctx-note">Code studio, workspace edits &amp; safety-gated execution active.</span>
+          <button type="button" class="btn-ghost" id="builder-files-btn" style="margin-left:auto;">
+            <span data-icon="folder" data-icon-size="13"></span>
+            <span>Files</span>
+          </button>
+          <button type="button" class="btn-ghost" id="builder-scaffold-btn">
+            <span data-icon="plus" data-icon-size="13"></span>
+            <span>Scaffold</span>
+          </button>
+          <button type="button" class="btn-ghost" id="builder-canvas-btn">
+            <span data-icon="eye" data-icon-size="13"></span>
+            <span>Canvas</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Editorial Message Stream -->
+      <div class="chat-scroll" id="chat-scroll">
+        <div class="chat-container" id="chat-container"></div>
+      </div>
+
+      <!-- Floating Scroll-to-Bottom Button -->
+      <button type="button" class="scroll-bottom-btn hidden" id="scroll-bottom-btn" title="Jump to latest message" aria-label="Scroll to bottom">
+        <span data-icon="arrowUp" data-icon-size="14" style="transform:rotate(180deg);display:inline-flex;"></span>
+      </button>
+
+      <!-- Floating Frosted Composer -->
+      <div class="composer-dock">
+        <div class="composer-shell">
+          <div class="slash-menu hidden" id="slash-menu" role="listbox" aria-label="Slash commands"></div>
+          <div class="composer-attachments hidden" id="composer-attachments"></div>
+          <textarea
+            id="composer-input"
+            class="composer-input"
+            rows="1"
+            placeholder="Message KAKU, type / for commands, or drop/paste a file..."
+          ></textarea>
+          <div class="composer-toolbar">
+            <div class="composer-left">
+              <button type="button" class="attach-btn" id="attach-file-btn" title="Attach document, code, or media file" data-icon="paperclip" data-icon-size="13"></button>
+              <input type="file" id="doc-file-input" class="hidden" accept=".txt,.md,.py,.js,.ts,.tsx,.jsx,.json,.yaml,.yml,.csv,.html,.css,.java,.cpp,.c,.h,.go,.rs,.sql,.log,.xml,.toml,image/*,audio/*" />
+              <select id="style-select" class="style-select" title="Response style (persisted)">
+                <option value="balanced">Balanced</option>
+                <option value="concise">Concise</option>
+                <option value="tutor">Tutor</option>
+                <option value="engineer">Senior Eng</option>
+                <option value="exam_prep">Exam Prep</option>
+              </select>
+              <canvas id="audio-sparkline" class="sparkline" width="72" height="20"></canvas>
+              <label class="toggle-label" title="Speak replies aloud via Piper TTS when mode allows">
+                <input type="checkbox" id="speak-toggle" />
+                <span>Voice reply</span>
+              </label>
+              <span class="composer-hint">STOP STOP to interrupt</span>
+            </div>
+            <div class="composer-actions">
+              <button type="button" class="btn-stop" id="stop-btn" title="Stop generating / speaking immediately">
+                <span data-icon="stop" data-icon-size="10"></span>
+                <span>Stop</span>
+              </button>
+              <button type="button" class="btn-send" id="send-btn" aria-label="Send message">
+                <span>Send</span>
+                <span data-icon="arrowUp" data-icon-size="13"></span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Floating Model Switcher & Capabilities Popover -->
+      <div class="model-popover hidden" id="model-popover" role="dialog" aria-label="Choose model and view abilities"></div>
+
+      <!-- Full-Workspace Drag & Drop Overlay -->
+      <div class="drop-overlay hidden" id="drop-overlay" aria-hidden="true">
+        <div class="drop-overlay-card">
+          <span data-icon="upload" data-icon-size="24"></span>
+          <strong>Drop file to attach</strong>
+          <span>Docs &amp; code work in any mode · Images &amp; audio route to Scholar</span>
+        </div>
+      </div>
+    </main>
+
+    <!-- Right Slide-Over Inspector & Canvas Drawer -->
+    <aside class="inspector collapsed" id="inspector" aria-label="Workspace inspector and canvas">
+      <div class="inspector-header">
+        <span class="inspector-title">Inspector</span>
+        <button type="button" class="btn-icon" id="inspector-close-btn" title="Close inspector" data-icon="close" data-icon-size="14"></button>
+      </div>
+      <div class="inspector-tabs">
+        <button type="button" class="insp-tab active" data-tab="canvas">Canvas</button>
+        <button type="button" class="insp-tab" data-tab="vitals">Vitals</button>
+        <button type="button" class="insp-tab" data-tab="files">Files</button>
+        <button type="button" class="insp-tab" data-tab="scaffold">Scaffold</button>
+        <button type="button" class="insp-tab" data-tab="memory">Memory</button>
+      </div>
+      <div class="inspector-body" id="inspector-body"></div>
+    </aside>
+  </div>
+
+  <!-- Ctrl+K Command Palette -->
+  <div class="modal-backdrop hidden" id="palette-backdrop">
+    <div class="palette" role="dialog" aria-modal="true" aria-label="Command palette">
+      <input type="text" class="palette-search" id="palette-search" placeholder="Search modes, threads, or commands..." />
+      <div class="palette-list" id="palette-list"></div>
     </div>
+  </div>
 
-    <div class="workspace-shell">
-        <!-- LEFT SIDEBAR: Modes + System Health + Specs -->
-        <aside class="sidebar glass-card">
-            <div class="sidebar-brand">
-                <div class="logo-orb pulse-glow">
-                    <div class="inner-core"></div>
-                </div>
-                <div class="logo-text">
-                    <h1>KAKU <span>CORE</span></h1>
-                    <p class="subtitle">Private Windows PC AI</p>
-                </div>
-            </div>
-
-            <!-- Operational Modes (7) -->
-            <div class="sidebar-section">
-                <div class="section-heading-row">
-                    <h3 class="section-title">Operational Modes</h3>
-                </div>
-                <nav class="mode-list" id="mode-chips">
-                    <button type="button" class="mode-btn" data-mode="1">
-                        <span class="mode-tag">M1</span>
-                        <span class="mode-meta">
-                            <strong>Text-Only Lockdown</strong>
-                            <small>Chat only • No mic/speaker/PC</small>
-                        </span>
-                    </button>
-                    <button type="button" class="mode-btn" data-mode="2">
-                        <span class="mode-tag">M2</span>
-                        <span class="mode-meta">
-                            <strong>Voice Conversation</strong>
-                            <small>Speak &amp; listen • No apps/files</small>
-                        </span>
-                    </button>
-                    <button type="button" class="mode-btn" data-mode="3">
-                        <span class="mode-tag">M3</span>
-                        <span class="mode-meta">
-                            <strong>App &amp; File Operator</strong>
-                            <small>Apps, media &amp; read/open files</small>
-                        </span>
-                    </button>
-                    <button type="button" class="mode-btn" data-mode="4">
-                        <span class="mode-tag">M4</span>
-                        <span class="mode-meta">
-                            <strong>CSE AI/ML Studio</strong>
-                            <small>Create, edit files &amp; projects</small>
-                        </span>
-                    </button>
-                    <button type="button" class="mode-btn mode-warn" data-mode="5">
-                        <span class="mode-tag">M5</span>
-                        <span class="mode-meta">
-                            <strong>Auto-Pilot Executor</strong>
-                            <small>Complete tasks + safety guard</small>
-                        </span>
-                    </button>
-                    <button type="button" class="mode-btn mode-rare" data-mode="6">
-                        <span class="mode-tag">M6</span>
-                        <span class="mode-meta">
-                            <strong>KAKU The Knight</strong>
-                            <small>Extremely rare • Robotics HUD</small>
-                        </span>
-                    </button>
-                    <button type="button" class="mode-btn mode-study" data-mode="7">
-                        <span class="mode-tag">M7</span>
-                        <span class="mode-meta">
-                            <strong>Study Mode</strong>
-                            <small>Live internet &amp; study tutor</small>
-                        </span>
-                    </button>
-                </nav>
-            </div>
-
-            <!-- System Health & PC Specs -->
-            <div class="sidebar-section sidebar-health">
-                <h3 class="section-title">System Health & Specs</h3>
-                <div class="health-list">
-                    <div class="health-row">
-                        <span class="health-label"><span class="status-dot green"></span> Bridge</span>
-                        <span class="health-val" id="val-bridge">Online</span>
-                    </div>
-                    <div class="health-row" id="pill-tablet">
-                        <span class="health-label"><span class="status-dot yellow"></span> Audio Node</span>
-                        <span class="health-val" id="val-tablet">Locked</span>
-                    </div>
-                    <div class="health-row" id="pill-ollama">
-                        <span class="health-label"><span class="status-dot green"></span> Neural Core</span>
-                        <span class="health-val" id="val-ollama">Llama 3.2</span>
-                    </div>
-                </div>
-
-                <div class="metrics-stack">
-                    <div class="metric-mini">
-                        <div class="metric-mini-top"><span>Host CPU</span><strong id="metric-cpu">--%</strong></div>
-                        <div class="progress-bar"><div class="fill" id="fill-cpu" style="width: 0%"></div></div>
-                    </div>
-                    <div class="metric-mini">
-                        <div class="metric-mini-top"><span>Host RAM</span><strong id="metric-ram">--%</strong></div>
-                        <div class="progress-bar"><div class="fill" id="fill-ram" style="width: 0%"></div></div>
-                    </div>
-                    <div class="spec-grid">
-                        <div class="spec-item"><span>Battery</span><strong id="metric-battery">--</strong></div>
-                        <div class="spec-item"><span>PC Specs</span><strong id="metric-specs">--</strong></div>
-                    </div>
-                </div>
-
-                <div class="privacy-stack">
-                    <span class="badge privacy-badge">🌐 Web: Ask Permission</span>
-                    <span class="badge privacy-badge">🛡️ Zero Data Upload</span>
-                </div>
-            </div>
-        </aside>
-
-        <!-- RIGHT MAIN CONTENT: Mode-Specific Panels + Chat -->
-        <main class="main-workspace">
-            <div class="connection-banner" id="connection-banner" style="display: none;"></div>
-
-            <!-- Active Mode Header Banner -->
-            <section class="glass-card mode-header-card">
-                <div class="mode-header-top">
-                    <div>
-                        <span class="badge" id="val-mode">M1 • LOCKDOWN</span>
-                        <h2 id="active-mode-title">Mode 1: Text-Only Lockdown</h2>
-                        <p class="mode-bar-desc" id="mode-desc">Loading mode state...</p>
-                    </div>
-                    <div class="perm-pills" id="perm-pills"></div>
-                </div>
-            </section>
-
-            <!-- MODE-SPECIFIC WORKSPACE PANELS -->
-
-            <!-- Mode 1 Lockdown Card -->
-            <section class="glass-card mode-panel" id="panel-lockdown" style="display: none;">
-                <div class="lockdown-notice">
-                    <span class="lock-icon">🔒</span>
-                    <div>
-                        <h3>Text-Only Privacy Lockdown Active</h3>
-                        <p>Microphone, speakers, camera, app launching, file access, and PC tools are strictly disabled. Switch to Mode 2–6 in the left sidebar whenever you need voice, apps, or project tools.</p>
-                    </div>
-                </div>
-            </section>
-
-            <!-- Modes 2-6: Voice Sensory Stream & VAD -->
-            <section class="glass-card mode-panel" id="panel-voice" style="display: none;">
-                <div class="visualizer-col">
-                    <div class="card-header" style="margin-bottom: 10px;">
-                        <div class="card-title-group">
-                            <span class="icon">🎙️</span>
-                            <h2>Voice Stream & VAD</h2>
-                        </div>
-                        <span class="badge" id="vad-status">VAD Idle</span>
-                    </div>
-                    <div class="visualizer-wrapper" style="margin-bottom: 0;">
-                        <canvas id="waveform-canvas" width="480" height="90"></canvas>
-                        <div class="stream-stats">
-                            <div class="stat-item"><span class="stat-label">Sample Rate</span><span class="stat-val">16.0 kHz</span></div>
-                            <div class="stat-item"><span class="stat-label">Latency</span><span class="stat-val" id="stream-latency">&lt;64 ms</span></div>
-                            <div class="stat-item"><span class="stat-label">RMS Energy</span><span class="stat-val" id="stream-rms">0.0</span></div>
-                        </div>
-                    </div>
-                </div>
-            </section>
-
-            <!-- Modes 3-6: App Operator & PC Controls -->
-            <section class="glass-card mode-panel" id="panel-apps" style="display: none;">
-                <div class="card-header" style="margin-bottom: 12px;">
-                    <div class="card-title-group">
-                        <span class="icon">🪟</span>
-                        <h2>App Operator & PC Controls</h2>
-                    </div>
-                    <button type="button" class="btn-ghost" id="btn-refresh-apps">Refresh Running Apps</button>
-                </div>
-                <div class="inline-action-bar">
-                    <input type="text" id="quick-open-input" placeholder="App name to open (e.g. Brave, VS Code, Calculator, Settings)..." />
-                    <button type="button" class="btn-primary" id="btn-quick-open">Open App</button>
-                </div>
-                <div class="action-chips" style="margin-top: 12px;">
-                    <button type="button" class="chip-btn" id="btn-action-time">⏱️ Local Time</button>
-                    <button type="button" class="chip-btn" id="btn-action-status">📊 System Status</button>
-                    <button type="button" class="chip-btn" id="btn-action-apps">🪟 List Running</button>
-                    <button type="button" class="chip-btn" id="btn-action-shot">📸 Screenshot</button>
-                    <button type="button" class="chip-btn" id="btn-action-vol">🔊 Volume 50%</button>
-                    <button type="button" class="chip-btn" id="btn-action-lock">🔒 Lock PC</button>
-                </div>
-                <div class="running-apps-strip" id="running-apps-list"></div>
-            </section>
-
-            <!-- Mode 7: Study Mode (Live Internet Research & Tutor) -->
-            <section class="glass-card mode-panel study-panel" id="panel-study" style="display: none;">
-                <div class="card-header" style="margin-bottom: 12px;">
-                    <div class="card-title-group">
-                        <span class="icon">📚</span>
-                        <h2>Study Mode — Live Internet &amp; Tutor</h2>
-                        <span class="badge study-badge">ONLINE • ACADEMIC</span>
-                    </div>
-                </div>
-                <div class="inline-action-bar">
-                    <input type="text" id="study-topic-input" placeholder="Enter a topic, concept, algorithm, or exam question to research online..." />
-                    <button type="button" class="btn-primary" id="btn-study-search">Search &amp; Teach</button>
-                </div>
-                <div class="action-chips" style="margin-top: 12px;">
-                    <button type="button" class="chip-btn study-mode-chip" data-prefix="Explain clearly with intuition, example, and key formula: ">📘 Concept Deep Dive</button>
-                    <button type="button" class="chip-btn study-mode-chip" data-prefix="Give me a 5-question active-recall quiz with answers at the end on: ">🎯 5-Q Active Recall Quiz</button>
-                    <button type="button" class="chip-btn study-mode-chip" data-prefix="Create concise exam revision notes and cheat-sheet for: ">📝 Exam Cheat Sheet</button>
-                    <button type="button" class="chip-btn study-mode-chip" data-prefix="Walk through Python code and time/space complexity for: ">💻 Code &amp; Complexity</button>
-                </div>
-                <div class="study-sources-box" id="study-sources-list" style="display: none;"></div>
-            </section>
-
-            <!-- Modes 3-7: Workspace Files & CSE AI/ML Project Studio (Read in M3/M7, Create & Edit in M4-M6) -->
-            <section class="glass-card mode-panel" id="panel-studio" style="display: none;">
-                <div class="card-header" style="margin-bottom: 12px;">
-                    <div class="card-title-group">
-                        <span class="icon">🧠</span>
-                        <h2 id="studio-panel-title">CSE AI/ML Mentor &amp; Project Studio</h2>
-                    </div>
-                    <button type="button" class="btn-ghost" id="btn-refresh-files">Refresh Projects</button>
-                </div>
-
-                <div class="studio-grid">
-                    <div class="studio-col" id="studio-write-col">
-                        <h3 class="section-title">Scaffold New Project</h3>
-                        <div class="studio-form">
-                            <input type="text" id="proj-name-input" placeholder="Project name (e.g. house_price_ml)" />
-                            <select id="proj-tpl-select">
-                                <option value="ml_pipeline">ML Pipeline (Scikit-Learn)</option>
-                                <option value="pytorch_dl">PyTorch Deep Learning</option>
-                                <option value="fastapi_ai">FastAPI AI Service</option>
-                                <option value="dsa_practice">DSA Practice</option>
-                                <option value="python">General Python</option>
-                            </select>
-                            <button type="button" class="btn-primary" id="btn-create-proj">Create</button>
-                        </div>
-                        <h3 class="section-title" style="margin-top: 14px;">Study & Mentorship Prompts</h3>
-                        <div class="action-chips">
-                            <button type="button" class="chip-btn study-chip" data-prompt="Explain backpropagation intuitively with a small numerical example.">📘 Backprop Intuition</button>
-                            <button type="button" class="chip-btn study-chip" data-prompt="Quiz me with 3 BTech CSE AI/ML interview questions on Transformers and attention.">🎯 Quiz: Transformers</button>
-                            <button type="button" class="chip-btn study-chip" data-prompt="Teach me BFS vs DFS with Python code and time complexity.">🧩 DSA: BFS vs DFS</button>
-                        </div>
-                    </div>
-
-                    <div class="studio-col">
-                        <div class="files-header">
-                            <h3 class="section-title" style="margin-bottom:0">Project Files</h3>
-                            <span class="path-label" id="studio-cur-path">projects/</span>
-                        </div>
-                        <div class="file-browser" id="studio-file-list"></div>
-                        <pre class="file-preview" id="studio-file-preview" style="display: none;"></pre>
-                    </div>
-                </div>
-            </section>
-
-            <!-- Mode 5: Auto-Pilot Banner & Mission Launcher -->
-            <section class="glass-card mode-panel autopilot-panel" id="panel-autopilot" style="display: none;">
-                <div class="card-header" style="margin-bottom: 10px;">
-                    <div class="card-title-group">
-                        <span class="icon">⚡</span>
-                        <h2>Mode 5: Auto-Pilot Mission Console (Minimum Usage)</h2>
-                    </div>
-                    <span class="badge" style="color: var(--status-yellow); border-color: var(--status-yellow);">Autonomous Multi-Step</span>
-                </div>
-                <p class="voice-hint">Describe a multi-step project or task to build & run locally while you're busy. Important actions (web, overwrites, installs, power) still pause for your permission.</p>
-                <div class="inline-action-bar">
-                    <input type="text" id="autopilot-task-input" placeholder="e.g. Create a PyTorch classifier project called iris_net and run main.py..." />
-                    <button type="button" class="btn-primary" id="btn-run-autopilot">Run Auto-Pilot</button>
-                </div>
-            </section>
-
-            <!-- Mode 6: KAKU The Knight Telemetry HUD -->
-            <section class="glass-card mode-panel robotics-panel" id="panel-robotics" style="display: none;">
-                <div class="card-header" style="margin-bottom: 10px;">
-                    <div class="card-title-group">
-                        <span class="icon">🦾</span>
-                        <h2>Mode 6: KAKU The Knight Telemetry HUD</h2>
-                    </div>
-                    <button type="button" class="btn-estop" id="btn-estop">🛑 ENGAGE E-STOP</button>
-                </div>
-                <div class="robotics-grid" id="robotics-telemetry">
-                    <div class="metric-card"><span class="metric-name">Hardware Bus</span><span class="metric-val" id="rob-bus">Standby</span></div>
-                    <div class="metric-card"><span class="metric-name">Actuators</span><span class="metric-val" id="rob-armed">Disarmed</span></div>
-                    <div class="metric-card"><span class="metric-name">Safety Interlock</span><span class="metric-val" id="rob-estop">E-STOP ON</span></div>
-                </div>
-            </section>
-
-            <!-- Neural Feed & Interactive Chat (All Modes) -->
-            <section class="card glass-card chat-card">
-                <div class="card-header">
-                    <div class="card-title-group">
-                        <span class="icon">💬</span>
-                        <h2>Neural Feed & Interactive Terminal</h2>
-                        <span class="badge msg-counter-badge" id="msg-counter">0 msgs</span>
-                    </div>
-                    <div class="header-actions">
-                        <button type="button" class="btn-ghost active" id="btn-voice-reply">🔊 Voice On</button>
-                        <button type="button" class="btn-ghost" id="btn-clear-chat">Clear</button>
-                    </div>
-                </div>
-
-                <div class="chat-feed" id="chat-feed">
-                    <div class="message assistant-msg">
-                        <div class="msg-header">
-                            <span class="sender-tag">KAKU CORE</span>
-                            <span class="time-tag">System Ready</span>
-                        </div>
-                        <div class="msg-content">
-                            Standing by. Choose any of the 7 operational modes in the left sidebar to unlock voice, apps &amp; files, file editing studio, Auto-Pilot, or Study Mode (internet tutor).
-                        </div>
-                    </div>
-                </div>
-
-                <form class="chat-input-bar" id="chat-form">
-                    <button type="button" id="btn-mic" class="btn-mic" title="Push to talk (browser mic)">🎙️</button>
-                    <input
-                        type="text"
-                        id="user-input"
-                        placeholder="Type a message or command..."
-                        autocomplete="off"
-                    />
-                    <button type="submit" id="btn-send" class="btn-primary">
-                        <span>Send</span>
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M5 12h14M12 5l7 7-7 7"/>
-                        </svg>
-                    </button>
-                </form>
-            </section>
-        </main>
+  <!-- Shortcuts & Powers Guide Modal (?) -->
+  <div class="modal-backdrop hidden" id="guide-backdrop">
+    <div class="palette guide-modal" role="dialog" aria-modal="true" aria-label="Shortcuts and capabilities guide">
+      <div class="mp-header" style="padding:14px 16px 10px;border-bottom:1px solid var(--border-subtle);">
+        <div>
+          <div class="mp-title">KAKU Shortcuts &amp; Command Guide</div>
+          <div class="mp-sub">Everything available at your fingertips across Modes 1–4</div>
+        </div>
+        <button type="button" class="btn-icon" id="guide-close-btn" title="Close" data-icon="close" data-icon-size="13"></button>
+      </div>
+      <div class="guide-body">
+        <div class="guide-section">
+          <div class="insp-field-label">Keyboard Shortcuts</div>
+          <div class="guide-grid">
+            <span><kbd>Ctrl+K</kbd></span><span>Search modes, models, threads &amp; commands</span>
+            <span><kbd>Ctrl+B</kbd></span><span>Toggle sidebar (Zen focus mode)</span>
+            <span><kbd>Alt+1..4</kbd></span><span>Switch directly to Modes 1–4</span>
+            <span><kbd>Ctrl+V</kbd></span><span>Paste screenshot directly into composer</span>
+            <span><kbd>Ctrl+Shift+C</kbd></span><span>Copy KAKU's latest reply</span>
+            <span><kbd>/</kbd></span><span>Focus composer or open slash menu</span>
+            <span><kbd>Esc</kbd></span><span>Stop generation/voice or close modal</span>
+            <span><kbd>?</kbd></span><span>Open this guide</span>
+          </div>
+        </div>
+        <div class="guide-section">
+          <div class="insp-field-label">Slash Commands (type in composer)</div>
+          <div class="guide-grid">
+            <span><code>/study</code></span><span>Switch to Scholar &amp; research online</span>
+            <span><code>/prove</code></span><span>DeepSeek-R1 proof with Reasoning Trace</span>
+            <span><code>/code</code></span><span>Switch to Builder (Code Studio)</span>
+            <span><code>/voice</code></span><span>Switch to Assistant (Voice)</span>
+            <span><code>/summarize</code></span><span>Tight bullet summary of thread</span>
+            <span><code>/quiz</code></span><span>5 active-recall questions on last topic</span>
+            <span><code>/canvas</code></span><span>Open live HTML/SVG Canvas drawer</span>
+            <span><code>/heal</code></span><span>Open Vitals &amp; run Self-Heal backup</span>
+          </div>
+        </div>
+        <div class="guide-section">
+          <div class="insp-field-label">Voice &amp; Natural Power Phrases</div>
+          <div class="guide-grid">
+            <span><code>"STOP STOP"</code></span><span>Instant speaker &amp; generation abort</span>
+            <span><code>"use deepseek"</code></span><span>Switch active mode to DeepSeek-R1</span>
+            <span><code>"use qwen coder"</code></span><span>Switch active mode to Qwen 2.5 Coder</span>
+            <span><code>"reset model"</code></span><span>Restore active mode's default model</span>
+            <span><code>"remember that ..."</code></span><span>Save a persistent memory fact</span>
+          </div>
+        </div>
+      </div>
     </div>
+  </div>
 
-    <script src="/static/app.js"></script>
+  <!-- Toast Notifications -->
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
+  <script type="module" src="/static/js/app.js?v=20261224c"></script>
 </body>
 </html>

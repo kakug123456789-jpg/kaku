@@ -1,6 +1,5 @@
 # ==============================================================================
-# KAKU — Project Dependencies
-# Python >= 3.11 recommended
+# KAKU CORE — Project Dependencies (Python >= 3.11)
 # ==============================================================================
 
 # Core Audio Processing & Hardware I/O
@@ -8,15 +7,12 @@ sounddevice>=0.4.6
 numpy>=1.24.0
 scipy>=1.10.0
 
-# Speech-to-Text (STT) & Voice Activity Detection (VAD)
+# Speech-to-Text (STT) & Text-to-Speech (TTS)
 faster-whisper>=1.0.0
-
-# Text-to-Speech (TTS)
 piper-tts>=1.2.0
 
-# LLM Client & HTTP Communication
+# Typed Configuration, LLM Client & HTTP Communication
 httpx>=0.25.0
-requests>=2.31.0
 pydantic>=2.0.0
 pyyaml>=6.0.0
 
@@ -25,12 +21,7 @@ fastapi>=0.110.0
 uvicorn[standard]>=0.28.0
 websockets>=12.0
 
-# System Automation Tools (Windows)
+# System Automation & Telemetry (Windows)
 psutil>=5.9.0
 pycaw>=20240210
 comtypes>=1.2.0
-
-# Utilities & Formatting
-colorama>=0.4.6
-tqdm>=4.66.0
-python-dotenv>=1.0.0

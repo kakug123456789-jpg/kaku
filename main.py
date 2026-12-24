@@ -137,8 +137,8 @@ def main():
     parser.add_argument(
         "--host",
         type=str,
-        default="0.0.0.0",
-        help="Server host address (for --mode server / --mode laptop)"
+        default="127.0.0.1",
+        help="Server host address (for --mode server / --mode laptop; defaults to localhost for privacy)"
     )
     parser.add_argument(
         "--port",
