@@ -16,6 +16,7 @@ import webbrowser
 from typing import TYPE_CHECKING, List, Optional
 
 from brain.llm.catalog import describe_model
+from brain.memory.date_parse import parse_due_date
 from brain.memory.goals import GoalsStore, detect_goal_intent
 from brain.modes.mode_manager import MODE_SPECS
 from brain.tools.laptop_indexer import LaptopItem
@@ -295,6 +296,26 @@ class ActionRouter:
                 return f"Goal saved: '{g['text']}'{extra}{due_note}."
             return None
 
+        if ptype == "clarify_goal_due":
+            if "no due" in user_lower or "skip" in user_lower:
+                due_at = None
+            else:
+                parsed = parse_due_date(user_lower)
+                if parsed["status"] == "ambiguous":
+                    return parsed["clarify"]
+                due_at = parsed["due_at"]
+                if not due_at:
+                    return "Please specify a clear time like 'at 5pm', 'in 2 hours', 'tomorrow at 9am', or say 'no due date'."
+            self.agent.pending_clarification = {
+                "type": "confirm_goal",
+                "text": pending["text"],
+                "linked_project": pending.get("linked_project") or "",
+                "due_at": due_at,
+            }
+            self.agent.last_options = ["Yes, add goal", "Cancel"]
+            due_hint = f" (due {due_at.replace('T', ' ')[:16]} UTC)" if due_at else ""
+            return f"Add '{pending['text']}'{due_hint} as a goal? (y/n)"
+
         return None
 
     @staticmethod
@@ -536,15 +557,26 @@ class ActionRouter:
 
         goal_intent = detect_goal_intent(cleaned_text)
         if goal_intent:
+            parsed_due = parse_due_date(cleaned_text)
+            if parsed_due["status"] == "ambiguous":
+                self.agent.pending_clarification = {
+                    "type": "clarify_goal_due",
+                    "text": goal_intent["text"],
+                    "linked_project": goal_intent["linked_project"],
+                }
+                self.agent.last_options = ["No due date", "Tomorrow at 9am", "Cancel"]
+                return f"{parsed_due['clarify']} (For goal: '{goal_intent['text']}')"
+            due_at = parsed_due["due_at"]
             self.agent.pending_clarification = {
                 "type": "confirm_goal",
                 "text": goal_intent["text"],
                 "linked_project": goal_intent["linked_project"],
-                "due_at": None,
+                "due_at": due_at,
             }
             self.agent.last_options = ["Yes, add goal", "Cancel"]
             proj_hint = f" [project: {goal_intent['linked_project']}]" if goal_intent["linked_project"] else ""
-            return f"Add '{goal_intent['text']}'{proj_hint} as a goal? (y/n)"
+            due_hint = f" (due {due_at.replace('T', ' ')[:16]} UTC)" if due_at else ""
+            return f"Add '{goal_intent['text']}'{proj_hint}{due_hint} as a goal? (y/n)"
 
         rem_match = re.match(r"^(?:remember\s+that|remember:|save\s+(?:a\s+)?memory:?)\s+(.+)$", cleaned_text, re.IGNORECASE)
         if rem_match:
