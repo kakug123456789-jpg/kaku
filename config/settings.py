@@ -84,6 +84,10 @@ class TTSSettings(BaseModel):
 class MemorySettings(BaseModel):
     db_path: str = "data/kaku_memory.sqlite"
     history_window_turns: int = Field(default=8, ge=1, le=50)
+    rag_cosine_weight: float = Field(default=0.78, ge=0.0, le=1.0)
+    rag_recency_weight: float = Field(default=0.10, ge=0.0, le=1.0)
+    rag_keyword_weight: float = Field(default=0.12, ge=0.0, le=1.0)
+    rag_recency_half_life_days: float = Field(default=14.0, ge=0.5, le=365.0)
 
 
 class ToolsSettings(BaseModel):

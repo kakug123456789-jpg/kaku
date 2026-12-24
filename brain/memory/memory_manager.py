@@ -3,13 +3,17 @@ KAKU — Memory Manager (SQLite Persistent Storage)
 Stores conversational context, user preferences, and assistant memories.
 """
 
+import math
+import re
 import sqlite3
 import os
 import json
 import threading
+import time
 import uuid
 import logging
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from typing import List, Dict, Optional
 
 import numpy as np
@@ -25,9 +29,49 @@ INTERNAL_PREF_KEYS = frozenset({
 })
 
 
+_RAG_STOPWORDS = frozenset({
+    "the", "and", "for", "with", "that", "this", "from", "are", "was", "were",
+    "have", "has", "had", "not", "but", "what", "when", "where", "how", "why",
+    "who", "can", "could", "would", "should", "about", "into", "your", "you",
+})
+
+
+def _tokenize_keywords(text: str) -> set[str]:
+    if not isinstance(text, str) or not text:
+        return set()
+    return {
+        tok for tok in re.findall(r"[a-z0-9_]{3,}", text.lower())
+        if tok not in _RAG_STOPWORDS
+    }
+
+
+def _parse_sqlite_ts(raw: Optional[str]) -> Optional[float]:
+    if not raw or not isinstance(raw, str):
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    except Exception:
+        return None
+
+
 class MemoryManager:
-    def __init__(self, db_path: str = "data/kaku_memory.sqlite"):
+    def __init__(
+        self,
+        db_path: str = "data/kaku_memory.sqlite",
+        *,
+        rag_cosine_weight: float = 0.78,
+        rag_recency_weight: float = 0.10,
+        rag_keyword_weight: float = 0.12,
+        rag_recency_half_life_days: float = 14.0,
+    ):
         self.db_path = db_path
+        self.rag_cosine_weight = max(0.0, float(rag_cosine_weight))
+        self.rag_recency_weight = max(0.0, float(rag_recency_weight))
+        self.rag_keyword_weight = max(0.0, float(rag_keyword_weight))
+        self.rag_recency_half_life_days = max(0.5, float(rag_recency_half_life_days))
         parent = os.path.dirname(self.db_path)
         if parent:
             os.makedirs(parent, exist_ok=True)
@@ -496,17 +540,19 @@ class MemoryManager:
                 "(SELECT id FROM semantic_memory ORDER BY id DESC LIMIT 600)"
             )
         # Incremental in-memory matrix cache update avoids full 600-BLOB reload on every turn
+        now_ts = time.time()
         with self._lock:
             cache = self._vec_cache
             if cache is not None and cache[0] == arr.shape[0]:
                 dim, meta, mat = cache
                 new_key = (source_type, source_ref)
                 keep_idx = [i for i, m in enumerate(meta) if (m[0], m[1]) != new_key]
+                entry = (source_type, source_ref, clean[:2000], now_ts)
                 if len(keep_idx) == len(meta):
-                    new_meta = [(source_type, source_ref, clean[:2000])] + meta
+                    new_meta = [entry] + meta
                     new_mat = np.vstack([arr.reshape(1, -1), mat]) if mat.shape[0] > 0 else arr.reshape(1, -1)
                 else:
-                    new_meta = [(source_type, source_ref, clean[:2000])] + [meta[i] for i in keep_idx]
+                    new_meta = [entry] + [meta[i] for i in keep_idx]
                     kept_mat = mat[keep_idx] if keep_idx else np.empty((0, dim), dtype=np.float32)
                     new_mat = np.vstack([arr.reshape(1, -1), kept_mat])
                 if len(new_meta) > 600:
@@ -521,30 +567,45 @@ class MemoryManager:
         with self._connect() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                "SELECT source_type, source_ref, content, embedding FROM semantic_memory ORDER BY id DESC LIMIT 600"
+                "SELECT source_type, source_ref, content, embedding, created_at "
+                "FROM semantic_memory ORDER BY id DESC LIMIT 600"
             )
             rows = cursor.fetchall()
 
         meta: List[tuple] = []
         vecs: List[np.ndarray] = []
-        for s_type, s_ref, text, blob in rows:
+        for s_type, s_ref, text, blob, created_at in rows:
             vec = np.frombuffer(blob, dtype=np.float32)
             if vec.shape[0] != expected_dim:
                 continue
-            meta.append((s_type, s_ref, text))
+            meta.append((s_type, s_ref, text, _parse_sqlite_ts(created_at)))
             vecs.append(vec)
         mat = np.vstack(vecs).astype(np.float32, copy=False) if vecs else np.empty((0, expected_dim), dtype=np.float32)
         with self._lock:
             self._vec_cache = (expected_dim, meta, mat)
             return self._vec_cache
 
+    def get_rag_config(self) -> Dict[str, object]:
+        return {
+            "cosine_weight": self.rag_cosine_weight,
+            "recency_weight": self.rag_recency_weight,
+            "keyword_weight": self.rag_keyword_weight,
+            "recency_half_life_days": self.rag_recency_half_life_days,
+        }
+
     def search_semantic(
         self,
         query_vector: List[float],
         top_k: int = 4,
         min_score: float = 0.42,
+        query_text: str = "",
+        rerank: bool = True,
     ) -> List[Dict[str, object]]:
-        """Vectorized BLAS cosine similarity search over cached normalized embeddings."""
+        """
+        Vectorized BLAS cosine similarity search with optional lightweight hybrid reranking
+        (recency decay + keyword overlap). Gracefully falls back to pure cosine when
+        query_text or timestamps are missing.
+        """
         if not query_vector:
             return []
         q = np.asarray(query_vector, dtype=np.float32)
@@ -562,18 +623,60 @@ class MemoryManager:
             return []
 
         sims = mat @ q
-        hits = np.flatnonzero(sims >= min_score)
+        use_rerank = bool(rerank and (self.rag_recency_weight > 0 or self.rag_keyword_weight > 0))
+        candidate_floor = min_score * 0.85 if use_rerank else min_score
+        hits = np.flatnonzero(sims >= candidate_floor)
         if hits.size == 0:
             return []
-        order = hits[np.argsort(sims[hits])[::-1][:top_k]]
+
+        pool = hits[np.argsort(sims[hits])[::-1][: max(top_k * 8, 24)]]
+        q_tokens = _tokenize_keywords(query_text) if use_rerank else set()
+        now_ts = time.time()
+        half_life_s = self.rag_recency_half_life_days * 86400.0
+        scored: List[tuple] = []
+
+        for idx in pool:
+            cos_val = float(sims[idx])
+            s_type, s_ref, text, created_ts = meta[idx]
+            if not use_rerank:
+                scored.append((cos_val, cos_val, 0.0, 0.0, s_type, s_ref, text))
+                continue
+
+            w_cos = self.rag_cosine_weight
+            w_rec = self.rag_recency_weight if created_ts is not None else 0.0
+            w_kw = self.rag_keyword_weight if q_tokens else 0.0
+            total_w = w_cos + w_rec + w_kw
+            if total_w <= 0:
+                scored.append((cos_val, cos_val, 0.0, 0.0, s_type, s_ref, text))
+                continue
+
+            rec_val = 0.0
+            if w_rec > 0 and created_ts is not None:
+                age_s = max(0.0, now_ts - created_ts)
+                rec_val = math.exp(-math.log(2.0) * (age_s / half_life_s))
+
+            kw_val = 0.0
+            if w_kw > 0:
+                c_tokens = _tokenize_keywords(text)
+                if c_tokens:
+                    kw_val = len(q_tokens & c_tokens) / len(q_tokens)
+
+            blended = (w_cos * cos_val + w_rec * rec_val + w_kw * kw_val) / total_w
+            if blended >= min_score or cos_val >= min_score:
+                scored.append((blended, cos_val, rec_val, kw_val, s_type, s_ref, text))
+
+        scored.sort(key=lambda t: t[0], reverse=True)
         return [
             {
-                "score": round(float(sims[idx]), 3),
-                "source_type": meta[idx][0],
-                "source_ref": meta[idx][1],
-                "content": meta[idx][2],
+                "score": round(blended, 3),
+                "cosine": round(cos_val, 3),
+                "recency": round(rec_val, 3),
+                "keyword_overlap": round(kw_val, 3),
+                "source_type": s_type,
+                "source_ref": s_ref,
+                "content": text,
             }
-            for idx in order
+            for blended, cos_val, rec_val, kw_val, s_type, s_ref, text in scored[:top_k]
         ]
 
     # ── Statistics ─────────────────────────────────────────────────────────
@@ -605,6 +708,7 @@ class MemoryManager:
             "total_preferences": total_preferences,
             "semantic_vectors": semantic_vectors,
             "db_size_bytes": db_size,
+            "rag": self.get_rag_config(),
         }
         logger.debug("📊 Memory stats: %s", stats)
         return stats

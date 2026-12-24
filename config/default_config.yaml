@@ -58,6 +58,10 @@ tts:
 memory:
   db_path: "data/kaku_memory.sqlite"
   history_window_turns: 8
+  rag_cosine_weight: 0.78
+  rag_recency_weight: 0.10
+  rag_keyword_weight: 0.12
+  rag_recency_half_life_days: 14.0
 
 tools:
   enabled:

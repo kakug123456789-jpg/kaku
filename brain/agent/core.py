@@ -79,7 +79,13 @@ class KakuAgent:
 
         mem_cfg = self.settings.memory
         self.history_window = mem_cfg.history_window_turns
-        self.memory = MemoryManager(db_path=mem_cfg.db_path)
+        self.memory = MemoryManager(
+            db_path=mem_cfg.db_path,
+            rag_cosine_weight=mem_cfg.rag_cosine_weight,
+            rag_recency_weight=mem_cfg.rag_recency_weight,
+            rag_keyword_weight=mem_cfg.rag_keyword_weight,
+            rag_recency_half_life_days=mem_cfg.rag_recency_half_life_days,
+        )
 
         self.tools = SystemTools()
         self.studio = ProjectStudio()
@@ -298,7 +304,7 @@ class KakuAgent:
             q_vec = await self.llm.embed_text(query)
             if not q_vec:
                 return ""
-            hits = self.memory.search_semantic(q_vec, top_k=3, min_score=0.46)
+            hits = self.memory.search_semantic(q_vec, top_k=3, min_score=0.46, query_text=query)
             if not hits:
                 return ""
             lines = ["[NEURAL SEMANTIC RECALL]"]

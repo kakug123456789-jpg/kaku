@@ -371,6 +371,10 @@ export function createInspectorController({
     }
 
     const mem = state.status?.memory_stats || {};
+    const rag = mem.rag || {};
+    const ragText = rag.cosine_weight != null
+      ? `cos ${rag.cosine_weight} · rec ${rag.recency_weight} · kw ${rag.keyword_weight} (${rag.recency_half_life_days}d)`
+      : "pure cosine";
     const factsRes = await fetchJson("/api/memory/facts").catch(() => ({ ok: false, data: { facts: [] } }));
     const facts = (factsRes.ok && factsRes.data?.facts) || [];
     body.innerHTML = `
@@ -379,6 +383,7 @@ export function createInspectorController({
         <div class="insp-row"><span class="insp-field-label">Stored Vectors</span><span class="mono">${mem.semantic_vectors ?? 0}</span></div>
         <div class="insp-row"><span class="insp-field-label">Messages</span><span class="mono">${mem.total_messages ?? 0}</span></div>
         <div class="insp-row"><span class="insp-field-label">Sessions</span><span class="mono">${mem.total_sessions ?? 0}</span></div>
+        <div class="insp-row"><span class="insp-field-label">RAG Rerank</span><span class="mono" style="font-size:9.8px;color:var(--text-secondary);">${escapeHtml(ragText)}</span></div>
       </div>
       <div class="insp-card">
         <span class="insp-field-label">Saved Memories (${facts.length})</span>
